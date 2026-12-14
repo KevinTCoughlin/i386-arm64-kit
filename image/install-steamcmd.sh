@@ -28,24 +28,47 @@
 set -euo pipefail
 
 URL="${STEAMCMD_URL:-https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz}"
-bootstrap=0
-if [[ "${1:-}" == "--bootstrap" ]]; then
-    bootstrap=1
-    shift
-fi
-DIR="${1:-/opt/steamcmd}"
 
 die() {
     echo "install-steamcmd.sh: $*" >&2
     exit 1
 }
+usage() {
+    echo "usage: install-steamcmd.sh [--bootstrap] [DIR]" >&2
+    exit 2
+}
+
+# --bootstrap may come before or after DIR; anything else is an error rather
+# than silently skipping the bootstrap.
+bootstrap=0
+DIR=""
+while [[ "$#" -gt 0 ]]; do
+    case "$1" in
+        --bootstrap) bootstrap=1 ;;
+        --)
+            shift
+            break
+            ;;
+        -*) usage ;;
+        *)
+            [[ -z "${DIR}" ]] || usage
+            DIR="$1"
+            ;;
+    esac
+    shift
+done
+if [[ "$#" -gt 0 ]]; then
+    [[ -z "${DIR}" && "$#" -eq 1 ]] || usage
+    DIR="$1"
+fi
+DIR="${DIR:-/opt/steamcmd}"
 command -v run-i386 >/dev/null || die "run-i386 missing: run i386-compat.sh install first"
 command -v curl >/dev/null || die "curl missing: pass it to i386-compat.sh install"
 
 mkdir -p "${DIR}"
 # The wrapper is run from any directory and by /bin/sh: make DIR absolute and
 # quote it as one shell word (single quotes).
-DIR=$(cd "${DIR}" && pwd)
+DIR=$(CDPATH='' cd -- "${DIR}" && pwd)
 [[ "${DIR}" != *$'\n'* ]] || die "DIR must not contain a newline"
 q="'\\''"
 quoted="'${DIR//\'/${q}}/steamcmd.sh'"
