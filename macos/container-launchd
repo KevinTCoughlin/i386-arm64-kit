@@ -63,7 +63,7 @@ load_config() {
     if [[ "${ref}" == */* || -f "${ref}" ]]; then
         local dir="."
         [[ "${ref}" == */* ]] && dir="${ref%/*}"
-        dir=$(cd "${dir:-/}" && pwd)
+        dir=$(CDPATH='' cd -- "${dir:-/}" && pwd)
         CONFIG="${dir%/}/${ref##*/}"
     else
         CONFIG="${CONF_DIR}/${ref}.conf"
@@ -96,8 +96,12 @@ load_config() {
     [[ -n "${NAME}" ]] || die "${CONFIG}: NAME is required"
     [[ -n "${IMAGE}" ]] || die "${CONFIG}: IMAGE is required"
     [[ "${NAME}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die "${CONFIG}: invalid NAME '${NAME}'"
-    [[ "${STOP_TIMEOUT}" =~ ^[0-9]+$ ]] || die "${CONFIG}: STOP_TIMEOUT must be seconds"
-    [[ "${LOG_MAX_MB}" =~ ^[0-9]+$ ]] || die "${CONFIG}: LOG_MAX_MB must be a whole number of MiB (0 = never rotate)"
+    [[ "${STOP_TIMEOUT}" =~ ^[0-9]{1,9}$ ]] || die "${CONFIG}: STOP_TIMEOUT must be seconds"
+    [[ "${LOG_MAX_MB}" =~ ^[0-9]{1,9}$ ]] || die "${CONFIG}: LOG_MAX_MB must be a whole number of MiB (0 = never rotate)"
+    # Base 10: bash arithmetic reads a leading 0 as octal (08 is an error,
+    # 010 is 8).
+    STOP_TIMEOUT=$((10#${STOP_TIMEOUT}))
+    LOG_MAX_MB=$((10#${LOG_MAX_MB}))
     # Spliced into an `sh -c` command line inside the container (chown_volumes).
     [[ -z "${VOLUME_OWNER}" || "${VOLUME_OWNER}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]*)?$ ]] ||
         die "${CONFIG}: VOLUME_OWNER must be uid[:gid] or user[:group], got '${VOLUME_OWNER}'"

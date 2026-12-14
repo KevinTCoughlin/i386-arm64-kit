@@ -20,8 +20,9 @@
 # so it works on images without a shell and on amd64-only images. That
 # busybox is fetched once via an Alpine container into
 # ~/Library/Caches/i386-arm64-kit.
-# get() is a predicate (absent key = non-zero) used in conditions.
-# shellcheck disable=SC2310
+# get() is a predicate (absent key = non-zero) used in conditions and
+# command substitutions; it is a single plutil call, so set -e inside it is moot.
+# shellcheck disable=SC2310,SC2311
 set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -84,7 +85,9 @@ select_variant() {
     chosen="${chosen:-${fallback}}"
 }
 
-want_arch="${platform##*/}"
+# os/arch[/variant]: linux/arm64/v8 wants arm64, not v8.
+want_arch="${platform#*/}"
+want_arch="${want_arch%%/*}"
 select_variant
 if [[ -z "${chosen}" && -n "${platform}" ]]; then
     container image pull --platform "${platform}" "${image}" >&2
