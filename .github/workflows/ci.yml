@@ -21,10 +21,25 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck --enable=all -x -P SCRIPTDIR image/i386-compat.sh image/install-steamcmd.sh \
-            probe.sh macos/container-launchd macos/example.conf tests/launcher-comm.sh
+            probe.sh macos/container-launchd macos/example.conf tests/launcher-comm.sh tests/host.sh
       - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: examples/Containerfile
+
+  # Script regression tests (argument/config parsing, plist rendering, log
+  # rotation with a stub `container`). On macOS under the stock /bin/bash 3.2
+  # that launchd runs container-launchd with.
+  host-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    name: host-tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: /bin/bash --version | head -n 1 && /bin/bash tests/host.sh
 
   # Same Containerfile on both architectures: native i386 on amd64,
   # qemu-i386 user-mode emulation on arm64 (what Apple silicon runs).
