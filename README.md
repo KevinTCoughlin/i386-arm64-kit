@@ -122,6 +122,7 @@ basename and they behave the same on every architecture. The binary doesn't
 need to exist when the launcher is created (SteamCMD can fetch it later).
 Keep `NAME` to 15 characters: that is all the kernel stores in `comm`, so a
 longer name is cut off and `pgrep -x NAME` stops matching (`install` warns).
+`run-i386` and `qemu-i386` are taken (`install` refuses them).
 `tests/launcher-comm.sh` checks all of this in the example image, and CI runs
 it on both architectures.
 
@@ -261,6 +262,7 @@ macos/container-launchd.plist.in, macos/example.conf
 probe.sh                    which binaries need what
 examples/Containerfile      SteamCMD image + i386 smoke test (examples/hello.c)
 tests/launcher-comm.sh      comm / pgrep -x / pidof check for a launcher (CI)
+tests/host.sh               script regression tests on the host (CI: Linux, macOS bash 3.2)
 justfile                    lint / test recipes
 ```
 
@@ -287,6 +289,9 @@ trixie (qemu 10.0):
   Apple silicon is unaffected: qemu-i386 issues 64-bit syscalls.
 - `container-launchd serve` (ports, env, named volume + `VOLUME_OWNER`) and
   plist rendering (`plutil -lint`, paths with `&#<>`) under bash 3.2 and 5.
+  `tests/host.sh` (`just test-host`) covers config parsing, plist rendering
+  and log rotation with a stub `container`; CI runs it on Linux and under
+  macOS's `/bin/bash` 3.2.
 
 - CI builds the example on `ubuntu-24.04-arm` as well (qemu-i386 path) and
   runs the smoke test, `tests/launcher-comm.sh`, a native child started from

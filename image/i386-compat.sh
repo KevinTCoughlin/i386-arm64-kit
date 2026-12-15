@@ -48,7 +48,13 @@ QEMU=/usr/local/bin/qemu-i386
 SHIM=/usr/local/lib/i386-qemu-shim.so
 FAKE_CPUINFO=/usr/local/share/i386-kit/cpuinfo
 BIN_DIR=/usr/local/bin
-SCRIPT_DIR=$(cd "${BASH_SOURCE[0]%/*}" && pwd)
+# Directory of this script, also when it is run as `bash i386-compat.sh`
+# (no slash in BASH_SOURCE) or with CDPATH set (cd would print the path too).
+case "${BASH_SOURCE[0]}" in
+    */*) SCRIPT_DIR="${BASH_SOURCE[0]%/*}" ;;
+    *) SCRIPT_DIR=. ;;
+esac
+SCRIPT_DIR=$(CDPATH='' cd -- "${SCRIPT_DIR:-/}" && pwd)
 SHIM_SRC="${I386_SHIM_SRC:-${SCRIPT_DIR}/i386-qemu-shim.c}"
 ARCH=$(dpkg --print-architecture)
 
@@ -221,6 +227,12 @@ install_launcher() { # install_launcher NAME=PATH
     [[ "$1" == *=* && -n "${name}" && "${name}" != */* ]] || die "--launcher wants NAME=/path/to/binary, got '$1'"
     [[ "${target}" == /* ]] || die "--launcher ${name}: path must be absolute, got '${target}'"
     [[ "$1" != *$'\n'* ]] || die "--launcher ${name}: newlines are not allowed"
+    # NAME becomes /usr/local/bin/NAME: these would overwrite the emulator
+    # (truncating the binary every launcher execs) or run-i386.
+    case "${name}" in
+        . | .. | "${QEMU##*/}" | run-i386) die "--launcher ${name}: that name is reserved" ;;
+        *) ;;
+    esac
     # /proc/PID/comm is at most 15 characters (TASK_COMM_LEN - 1): a longer
     # NAME is cut there, and `pgrep -x NAME` / `pidof NAME` no longer match.
     if [[ "${#name}" -gt 15 ]]; then

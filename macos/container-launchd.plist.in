@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   launchd agent template for one Apple `container` service. Rendered into
-  ~/Library/LaunchAgents/__LABEL__.plist by `container-launchd CONFIG install`.
+  ~/Library/LaunchAgents/LABEL.plist by `container-launchd CONFIG install`.
+  (No placeholders in this comment: XML comments can't hold a double hyphen.)
 
   KeepAlive restarts `serve` only on a non-zero exit (crash, killed VM), so a
   graceful `container-launchd CONFIG stop` / `container stop` stays stopped.
