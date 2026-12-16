@@ -103,6 +103,14 @@ i386-compat.sh emulated     # exit 0 if this arch runs i386 under qemu
 
 It then removes `/var/lib/apt/lists` unless `--keep-apt-lists`.
 
+Arguments are checked before `apt-get` runs. An `--i386-pkg` (or
+`$I386_EXTRA_PACKAGES` entry) must be a bare Debian package name, since
+`:i386` is added to it. An extra native package may also be `pkg:arch`,
+`pkg=version`, `pkg/release` or a `.deb` path, but it can't start with `-`:
+`apt-get` would read that as an option, and `-oAPT::Update::Pre-Invoke::=…`
+runs a command. A bad `--launcher` also stops the build before anything is
+installed.
+
 ### `run-i386` and launchers
 
 |                         | amd64 / i386         | arm64 (and other non-x86)                    |
@@ -134,7 +142,9 @@ An i386 child has to go through `run-i386` or a launcher anyway, and gets the
 shim again there. `I386_SHIM_INHERIT=1` turns that off.
 
 The generated wrappers single-quote their paths, so a launcher target or
-SteamCMD directory with spaces works.
+SteamCMD directory with spaces works. They replace whatever is at
+`/usr/local/bin/NAME`: if that is a symlink (say, to the game binary itself),
+the link is replaced and its target is left alone.
 
 ## `image/i386-qemu-shim.c`: why it exists
 
@@ -187,6 +197,13 @@ can't run at all. The first `steamcmd +quit` self-updates (a ~40 MB
 download, about 200 MB unpacked) and may exit 1 right after updating; run it at build time (`install-steamcmd.sh
 --bootstrap`, or as in the example) so containers don't redo it.
 
+The installer is downloaded over https only, to a temporary file, and
+unpacked only after it is checked. Valve publishes no checksum for it, so
+pin the one you have checked with `STEAMCMD_SHA256=<sha256>`; the install
+stops if the download differs. Without it, the script prints the sha256 it
+got so you can pin it. `STEAMCMD_URL` overrides where it comes from (https
+only).
+
 For a 64-bit x86 server, the kit gets SteamCMD working in an arm64 image;
 running the x86_64 server binary itself still needs Rosetta (or a native
 arm64 build, if the game ships one). That combination isn't verified here.
@@ -230,7 +247,8 @@ The config is bash: `NAME`, `IMAGE` (required), `PORTS=()`, `MOUNTS=()`,
 `CMD=()`, `VOLUME_OWNER`, `LABEL`, `LOG_DIR`, `LOG_MAX_MB`, and optionally
 `BUILD_CONTEXT`/`CONTAINERFILE`/`PLATFORM` to build the image when it's
 missing. See
-[`macos/example.conf`](macos/example.conf).
+[`macos/example.conf`](macos/example.conf). `LABEL` names the plist file,
+so it can't contain `/`.
 
 - The agent (`local.container-launchd.NAME`, from
   [`container-launchd.plist.in`](macos/container-launchd.plist.in)) runs
@@ -262,7 +280,7 @@ macos/container-launchd.plist.in, macos/example.conf
 probe.sh                    which binaries need what
 examples/Containerfile      SteamCMD image + i386 smoke test (examples/hello.c)
 tests/launcher-comm.sh      comm / pgrep -x / pidof check for a launcher (CI)
-tests/host.sh               script regression tests on the host (CI: Linux, macOS bash 3.2)
+tests/host.sh               script tests on the host with stub tools (CI: Linux, macOS bash 3.2)
 justfile                    lint / test recipes
 ```
 
@@ -292,6 +310,13 @@ trixie (qemu 10.0):
   `tests/host.sh` (`just test-host`) covers config parsing, plist rendering
   and log rotation with a stub `container`; CI runs it on Linux and under
   macOS's `/bin/bash` 3.2.
+- `i386-compat.sh install` (amd64, i386 and arm64) and `install-steamcmd.sh`
+  in `tests/host.sh`, against stub `apt-get`, `dpkg`, `curl`, `readelf` and
+  `gcc`, with every file written under a test directory
+  (`I386_KIT_ROOT`): argument checks, the generated scripts, the static-qemu
+  check, apt list cleanup, the SteamCMD checksum and the wrapper. The
+  `i386-compat.sh install` cases need bash 4.4 or newer, so they run on the
+  Linux CI job only.
 
 - CI builds the example on `ubuntu-24.04-arm` as well (qemu-i386 path) and
   runs the smoke test, `tests/launcher-comm.sh`, a native child started from

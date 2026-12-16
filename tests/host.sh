@@ -10,6 +10,11 @@
 # `/bin/bash tests/host.sh` checks them under the stock bash 3.2 that
 # launchd uses.
 #
+# The image scripts' installs run against stub apt-get, dpkg, curl, readelf
+# and gcc on PATH, with I386_KIT_ROOT pointing every file they write at a
+# directory under the test's temporary directory: nothing is downloaded or
+# installed, and nothing outside that directory is touched.
+#
 #   bash tests/host.sh
 set -euo pipefail
 
@@ -68,6 +73,180 @@ expect "i386-compat.sh runs by bare name" 0 -- \
     in_dir "${ROOT}/image" env PATH="${stub}:${PATH}" "${BASH}" i386-compat.sh packages
 has "i386-compat.sh packages lists :i386 libs" "libc6:i386"
 
+# Stubs for the image's tools. Each logs its command line to $STUB_LOG.
+kitbin="${tmp}/kitbin"
+mkdir -p "${kitbin}"
+# shellcheck disable=SC2016 # the stubs expand their own variables
+{
+    printf '%s\n' '#!/bin/sh' 'if [ "$1" = --print-architecture ]; then echo "${STUB_ARCH}"; exit 0; fi' \
+        'echo "dpkg $*" >> "${STUB_LOG}"' > "${kitbin}/dpkg"
+    printf '%s\n' '#!/bin/sh' 'echo "apt-get $*" >> "${STUB_LOG}"' > "${kitbin}/apt-get"
+    printf '%s\n' '#!/bin/sh' 'case "$1" in' \
+        '    -S) echo "qemu-user: $2" ;;' \
+        "    -W) printf '%s' 'qemu 1:10.0.0+ds-1' ;;" \
+        'esac' > "${kitbin}/dpkg-query"
+    printf '%s\n' '#!/bin/sh' 'echo "  LOAD 0x0"' \
+        'if [ "${STUB_QEMU_DYNAMIC:-0}" = 1 ]; then echo "  INTERP 0x0"; echo " 0x1 (NEEDED) libglib-2.0.so.0"; fi' \
+        > "${kitbin}/i686-linux-gnu-readelf"
+    printf '%s\n' '#!/bin/sh' 'echo "i686-linux-gnu-gcc $*" >> "${STUB_LOG}"' \
+        'while [ "$#" -gt 0 ]; do if [ "$1" = -o ]; then echo shim > "$2"; fi; shift; done' \
+        > "${kitbin}/i686-linux-gnu-gcc"
+}
+chmod +x "${kitbin}"/*
+
+# new_root NAME: a fresh I386_KIT_ROOT with apt lists and Debian's qemu-user
+# files in place. Sets root.
+new_root() {
+    root="${tmp}/root-$1"
+    mkdir -p "${root}/var/lib/apt/lists" "${root}/usr/bin" "${root}/usr/share/doc/qemu-user"
+    echo list > "${root}/var/lib/apt/lists/deb.debian.org_Packages"
+    echo keep > "${root}/var/lib/apt/extended_states"
+    printf '%s\n' '#!/bin/sh' 'echo "qemu-i386 version 10.0.0 (stub)"' > "${root}/usr/bin/qemu-i386"
+    chmod +x "${root}/usr/bin/qemu-i386"
+    echo "QEMU copyright (stub)" > "${root}/usr/share/doc/qemu-user/copyright"
+    : > "${root}.log"
+}
+# kit ARCH ARGS...: run i386-compat.sh as on a dpkg ARCH image in ${root}
+# (log: ${root}.log). KIT_EXTRA is passed as I386_EXTRA_PACKAGES.
+kit() {
+    local arch="$1"
+    shift
+    env PATH="${kitbin}:${PATH}" STUB_ARCH="${arch}" STUB_LOG="${root}.log" \
+        STUB_QEMU_DYNAMIC="${KIT_DYNAMIC:-0}" I386_KIT_ROOT="${root}" \
+        I386_EXTRA_PACKAGES="${KIT_EXTRA:-}" "${BASH}" "${ROOT}/image/i386-compat.sh" "$@"
+}
+logged() { # logged DESC LINE: ${root}.log has exactly LINE
+    if grep -qxF -- "$2" "${root}.log"; then pass "$1"; else
+        fail "$1: no line '$2' in the stub log"
+        sed 's/^/     | /' "${root}.log" >&2
+    fi
+}
+untouched() { # untouched DESC: nothing installed or apt-get run in ${root}
+    if [[ ! -s "${root}.log" && ! -e "${root}/usr/local" && -f "${root}/var/lib/apt/lists/deb.debian.org_Packages" ]]; then
+        pass "$1"
+    else
+        fail "$1: something ran or was written"
+        sed 's/^/     | /' "${root}.log" >&2
+    fi
+}
+
+new_root args
+for a in arm64:"libc6:i386 libgcc-s1:i386 libstdc++6:i386 zlib1g:i386" \
+    amd64:"libc6:i386 libgcc-s1:i386 libstdc++6:i386 zlib1g:i386" \
+    i386:"libc6 libgcc-s1 libstdc++6 zlib1g"; do
+    expect "i386-compat.sh packages on ${a%%:*}" 0 -- kit "${a%%:*}" packages
+    has "  ... prints ${a#*:}" "${a#*:}"
+done
+expect "i386-compat.sh emulated on arm64" 0 -- kit arm64 emulated
+expect "i386-compat.sh emulated on amd64" 1 -- kit amd64 emulated
+expect "i386-compat.sh emulated on i386" 1 -- kit i386 emulated
+expect "i386-compat.sh without a command" 2 -- kit arm64
+expect "i386-compat.sh unknown command" 2 -- kit arm64 bogus
+
+# The install tests need bash 4.4+ (empty arrays under set -u); the script
+# itself runs in Debian images, never under macOS's bash 3.2.
+if [[ "${BASH_VERSINFO[0]}" -gt 4 || ("${BASH_VERSINFO[0]}" -eq 4 && "${BASH_VERSINFO[1]}" -ge 4) ]]; then
+    # Rejected before anything runs: no apt-get, nothing written. A bad
+    # --launcher used to be found only after the whole apt-get install.
+    rejects() { # rejects DESC [ARGS...]: install ARGS exits 1 and changes nothing
+        local desc="$1"
+        shift
+        new_root reject
+        expect "i386-compat.sh install rejects ${desc}" 1 -- kit arm64 install "$@"
+        untouched "  ... before running or writing anything"
+    }
+    rejects "an unknown option" --bogus
+    rejects "--i386-pkg without a value" --i386-pkg
+    rejects "--launcher without a value" --launcher
+    # apt-get reads a leading - as an option; Pre-Invoke runs a command.
+    rejects "an option as --i386-pkg" --i386-pkg "-oAPT::Update::Pre-Invoke::=touch ${tmp}/pwned"
+    rejects "an option after --" -- "-oAPT::Update::Pre-Invoke::=touch ${tmp}/pwned"
+    rejects "an --i386-pkg with :arch" --i386-pkg libfoo:i386
+    rejects "a package name with a space" -- "curl procps"
+    for l in noequals =/x a/b=/x rel=bin/x run-i386=/x qemu-i386=/x .=/x ..=/x $'x=/a\nb'; do
+        rejects "--launcher ${l//$'\n'/\\n}" --launcher hello=/ok --launcher "${l}"
+    done
+    check "  ... and never ran a Pre-Invoke command" [ ! -e "${tmp}/pwned" ]
+    # I386_EXTRA_PACKAGES is split on spaces but not globbed against the
+    # current directory (lib* used to become the file names there).
+    mkdir -p "${tmp}/globdir"
+    : > "${tmp}/globdir/libzz"
+    new_root reject
+    KIT_EXTRA='lib*' expect "i386-compat.sh install rejects I386_EXTRA_PACKAGES='lib*'" 1 -- in_dir "${tmp}/globdir" kit arm64 install
+    has "  ... unexpanded" "'lib*'"
+    untouched "  ... before running or writing anything"
+    new_root reject
+    expect "i386-compat.sh install rejects a relative I386_KIT_ROOT" 1 -- \
+        env PATH="${kitbin}:${PATH}" STUB_ARCH=arm64 STUB_LOG="${root}.log" I386_KIT_ROOT=rel \
+        "${BASH}" "${ROOT}/image/i386-compat.sh" install
+    untouched "  ... before running or writing anything"
+
+    # amd64: multiarch libs, plain-exec run-i386 and launchers, no qemu.
+    new_root amd64
+    game="${tmp}/game dir"
+    mkdir -p "${game}" "${root}/usr/local/bin"
+    printf '%s\n' '#!/bin/sh' 'echo "target ran: $*"' > "${game}/it's srv"
+    chmod +x "${game}/it's srv"
+    cp "${game}/it's srv" "${tmp}/srv.orig"
+    # An image may already link /usr/local/bin/NAME to the binary itself:
+    # the launcher must replace the link, not overwrite the game binary.
+    ln -s "${game}/it's srv" "${root}/usr/local/bin/srv"
+    KIT_EXTRA="libfoo  libbar" expect "i386-compat.sh install on amd64" 0 -- kit amd64 install \
+        --i386-pkg libcurl4t64 --launcher "srv=${game}/it's srv" curl procps
+    logged "  ... adds the i386 architecture" "dpkg --add-architecture i386"
+    logged "  ... updates apt" "apt-get update"
+    logged "  ... installs native + :i386 packages in one go" \
+        "apt-get install -y --no-install-recommends ca-certificates curl procps libc6:i386 libgcc-s1:i386 libstdc++6:i386 zlib1g:i386 libfoo:i386 libbar:i386 libcurl4t64:i386"
+    check "  ... installs no qemu" [ ! -e "${root}/usr/local/bin/qemu-i386" ]
+    expect "  ... run-i386 is a plain exec" 0 -- sh "${root}/usr/local/bin/run-i386" echo plain exec
+    has "  ... (output)" "plain exec"
+    expect "  ... the launcher runs a target with a space and a quote" 0 -- sh "${root}/usr/local/bin/srv" a 'b c'
+    has "  ... (output)" "target ran: a b c"
+    check "  ... the launcher replaced the symlink" [ ! -L "${root}/usr/local/bin/srv" ]
+    check "  ... and left the game binary alone" cmp -s "${game}/it's srv" "${tmp}/srv.orig"
+    check "  ... empties the apt lists" [ ! -e "${root}/var/lib/apt/lists/deb.debian.org_Packages" ]
+    check "  ... and nothing beside them" [ -f "${root}/var/lib/apt/extended_states" ]
+
+    new_root keep
+    expect "i386-compat.sh install --keep-apt-lists" 0 -- kit amd64 install --keep-apt-lists
+    check "  ... keeps the apt lists" [ -f "${root}/var/lib/apt/lists/deb.debian.org_Packages" ]
+
+    new_root i386
+    expect "i386-compat.sh install on i386" 0 -- kit i386 install --i386-pkg libfoo
+    logged "  ... installs native-named libs" \
+        "apt-get install -y --no-install-recommends ca-certificates libc6 libgcc-s1 libstdc++6 zlib1g libfoo"
+    if grep -q -- --add-architecture "${root}.log"; then fail "  ... adds no architecture"; else pass "  ... adds no architecture"; fi
+
+    # arm64: static qemu-i386 kept, shim built, build tools purged.
+    new_root arm64
+    expect "i386-compat.sh install on arm64" 0 -- kit arm64 install --launcher "hello=/opt/x y/hello"
+    logged "  ... installs the build tools" "apt-get install -y --no-install-recommends qemu-user gcc-i686-linux-gnu libc6-dev-i386-cross"
+    logged "  ... and purges them" "apt-get purge -y --auto-remove qemu-user gcc-i686-linux-gnu libc6-dev-i386-cross"
+    has "  ... runs the installed qemu-i386" "qemu-i386 version 10.0.0 (stub)"
+    check "  ... installs qemu-i386" [ -x "${root}/usr/local/bin/qemu-i386" ]
+    check "  ... builds the shim" [ -f "${root}/usr/local/lib/i386-qemu-shim.so" ]
+    check "  ... writes an x86 cpuinfo" grep -q '^flags' "${root}/usr/local/share/i386-kit/cpuinfo"
+    check "  ... keeps QEMU's copyright file" [ -f "${root}/usr/local/share/i386-kit/qemu-i386.copyright" ]
+    check "  ... records the QEMU source version" grep -qF 'qemu 1:10.0.0+ds-1' "${root}/usr/local/share/i386-kit/qemu-i386.SOURCE"
+    link=$(readlink "${root}/usr/local/libexec/i386-kit/emu/hello") || link=""
+    check "  ... links the launcher's comm name to qemu" [ "${link}" = /usr/local/bin/qemu-i386 ]
+    cp "${root}/usr/local/bin/hello" "${tmp}/out" || : > "${tmp}/out"
+    # shellcheck disable=SC2016 # the generated line, literally
+    has "  ... the launcher runs qemu by its real path with the shim" \
+        'exec '\''/usr/local/libexec/i386-kit/emu/hello'\'' -E '\''LD_PRELOAD=/usr/local/lib/i386-qemu-shim.so'\''"${LD_PRELOAD:+:${LD_PRELOAD}}" -E '\''I386_FAKE_CPUINFO=/usr/local/share/i386-kit/cpuinfo'\'' '\''/opt/x y/hello'\'' "$@"'
+    check "  ... run-i386 is valid sh" sh -n "${root}/usr/local/bin/run-i386"
+    expect "  ... run-i386 without a program" 2 -- sh "${root}/usr/local/bin/run-i386"
+    expect "  ... run-i386 with an unknown program" 127 -- sh "${root}/usr/local/bin/run-i386" no-such-program-i386
+    check "  ... empties the apt lists" [ ! -e "${root}/var/lib/apt/lists/deb.debian.org_Packages" ]
+
+    new_root dynamic
+    KIT_DYNAMIC=1 expect "i386-compat.sh install refuses a dynamic qemu-i386" 1 -- kit arm64 install
+    has "  ... and says why" "is not statically linked"
+    check "  ... before installing it" [ ! -e "${root}/usr/local/bin/qemu-i386" ]
+else
+    echo "skip i386-compat.sh install tests (bash ${BASH_VERSION} < 4.4; the script runs in Debian images)"
+fi
+
 # --- image/install-steamcmd.sh ----------------------------------------------
 # Accepted arguments get as far as the run-i386 check (exit 1, PATH without
 # it); rejected ones stop at the usage line (exit 2) before touching anything.
@@ -85,6 +264,95 @@ for args in "${tmp}/a ${tmp}/b" "--bogus" "${tmp}/a --bootstrap ${tmp}/b"; do
     expect "install-steamcmd.sh rejects: ${args//${tmp}\//}" 2 -- \
         env PATH="${nopath}" "${BASH}" "${ROOT}/image/install-steamcmd.sh" ${args}
 done
+
+# The install itself, with a stub curl that serves a fixture tarball (its
+# steamcmd.sh logs how it was started) and the wrapper under a test root.
+scbin="${tmp}/scbin"
+mkdir -p "${scbin}" "${tmp}/fixture" "${tmp}/sctmp"
+# shellcheck disable=SC2016 # the stubs expand their own variables
+{
+    printf '%s\n' '#!/bin/sh' 'echo "curl $*" >> "${SC_LOG}"' \
+        'while [ "$#" -gt 0 ]; do if [ "$1" = -o ]; then cp "${SC_FIXTURE}" "$2"; fi; shift; done' > "${scbin}/curl"
+    printf '%s\n' '#!/bin/sh' 'exec "$@"' > "${scbin}/run-i386"
+    printf '%s\n' '#!/bin/sh' \
+        'echo "steamcmd.sh DEBUGGER=${DEBUGGER} STEAM_PLATFORM=${STEAM_PLATFORM} args: $*" >> "${SC_LOG}"' \
+        > "${tmp}/fixture/steamcmd.sh"
+}
+chmod +x "${scbin}"/* "${tmp}/fixture/steamcmd.sh"
+tar -czf "${tmp}/fixture.tar.gz" -C "${tmp}/fixture" steamcmd.sh
+fixture_sha=$(sha256sum < "${tmp}/fixture.tar.gz" 2> /dev/null || shasum -a 256 < "${tmp}/fixture.tar.gz")
+fixture_sha="${fixture_sha%% *}"
+upper_sha=$(printf '%s' "${fixture_sha}" | tr '[:lower:]' '[:upper:]')
+# sc ROOT ARGS...: install-steamcmd.sh, wrapper under ROOT (log: ROOT.log).
+# SC_URL / SC_SHA256 set STEAMCMD_URL / STEAMCMD_SHA256.
+sc() {
+    local r="$1"
+    shift
+    env PATH="${scbin}:${PATH}" SC_LOG="${r}.log" SC_FIXTURE="${tmp}/fixture.tar.gz" \
+        TMPDIR="${tmp}/sctmp" I386_KIT_ROOT="${r}" \
+        STEAMCMD_URL="${SC_URL:-https://example.invalid/steamcmd_linux.tar.gz}" \
+        STEAMCMD_SHA256="${SC_SHA256:-}" "${BASH}" "${ROOT}/image/install-steamcmd.sh" "$@"
+}
+no_leftovers() { # no_leftovers DESC: the download's temp file is gone
+    local left
+    left=$(ls -A "${tmp}/sctmp") || left="(ls failed)"
+    if [[ -z "${left}" ]]; then pass "$1"; else fail "$1: ${left}"; fi
+}
+sclogged() { # sclogged DESC ROOT TEXT: ROOT.log contains TEXT
+    if grep -qF -- "$3" "$2.log" 2> /dev/null; then pass "$1"; else
+        fail "$1: no '$3' in the stub log"
+        sed 's/^/     | /' "$2.log" >&2 2> /dev/null || true
+    fi
+}
+
+scdir="${tmp}/steam dir/it's"
+scr="${tmp}/sc-ok"
+mkdir -p "${scr}/usr/local/bin"
+echo victim > "${tmp}/victim"
+ln -s "${tmp}/victim" "${scr}/usr/local/bin/steamcmd"
+SC_SHA256="${fixture_sha}" expect "install-steamcmd.sh --bootstrap with a pinned sha256" 0 -- sc "${scr}" --bootstrap "${scdir}"
+sclogged "  ... downloads over https only" "${scr}" "curl -fsSL --proto =https --proto-redir =https -o "
+check "  ... unpacks into DIR (a space and a quote)" [ -x "${scdir}/steamcmd.sh" ]
+check "  ... writes the wrapper" [ -x "${scr}/usr/local/bin/steamcmd" ]
+check "  ... as a file of its own" [ ! -L "${scr}/usr/local/bin/steamcmd" ]
+check "  ... replacing a symlink, not writing through it" grep -qx victim "${tmp}/victim"
+sclogged "  ... bootstraps through the wrapper" "${scr}" "steamcmd.sh DEBUGGER=run-i386 STEAM_PLATFORM=linux32 args: +quit"
+no_leftovers "  ... and removes the download"
+
+scr="${tmp}/sc-upper"
+SC_SHA256="${upper_sha}" expect "install-steamcmd.sh takes an upper-case sha256" 0 -- sc "${scr}" "${tmp}/sc-upper-dir"
+
+scr="${tmp}/sc-nopin"
+expect "install-steamcmd.sh without STEAMCMD_SHA256" 0 -- sc "${scr}" "${tmp}/sc-nopin-dir"
+has "  ... prints the sha256 to pin" "steamcmd_linux.tar.gz sha256 ${fixture_sha}"
+
+scr="${tmp}/sc-bad"
+zeros=0000000000000000000000000000000000000000000000000000000000000000
+SC_SHA256="${zeros}" expect "install-steamcmd.sh refuses a download with another sha256" 1 -- sc "${scr}" "${tmp}/sc-bad-dir"
+has "  ... and says so" "expected STEAMCMD_SHA256="
+check "  ... before unpacking it" [ ! -e "${tmp}/sc-bad-dir/steamcmd.sh" ]
+check "  ... or writing the wrapper" [ ! -e "${scr}/usr/local/bin/steamcmd" ]
+no_leftovers "  ... and removes the download"
+
+for bad in "STEAMCMD_SHA256=abc" "STEAMCMD_URL=http://example.invalid/steamcmd_linux.tar.gz" \
+    "STEAMCMD_URL=file:///etc/passwd"; do
+    scr="${tmp}/sc-reject"
+    rm -f "${scr}.log"
+    bad_sha=""
+    bad_url=""
+    case "${bad}" in
+        STEAMCMD_SHA256=*) bad_sha="${bad#*=}" ;;
+        *) bad_url="${bad#*=}" ;;
+    esac
+    SC_SHA256="${bad_sha}" SC_URL="${bad_url}" expect "install-steamcmd.sh rejects ${bad}" 1 -- sc "${scr}" "${tmp}/sc-reject-dir"
+    check "  ... before downloading" [ ! -e "${scr}.log" ]
+done
+
+# A DIR that starts with - (after --) is a directory, not a mkdir option.
+mkdir -p "${tmp}/scwd"
+scr="${tmp}/sc-dash"
+expect "install-steamcmd.sh -- -dir" 0 -- in_dir "${tmp}/scwd" sc "${scr}" -- -dir
+check "  ... installs into ./-dir" [ -x "${tmp}/scwd/-dir/steamcmd.sh" ]
 
 # --- macos/container-launchd ------------------------------------------------
 
@@ -163,6 +431,37 @@ for mb in 08 010; do
     fi
     has "  ... chowns only the named volume" "stub: container run --rm -u 0 -v vol:/v --entrypoint sh img"
     has "  ... runs the service" "stub: container run --name svc --rm --memory 1G --cpus 2 --volume vol:/data --volume ${home}/abs path:/x img"
+done
+
+# A LABEL is a file name (LA_DIR/LABEL.plist, written by install, deleted
+# by uninstall): one with a / is refused before anything runs.
+printf '#!/bin/sh\necho "stub: launchctl $*"\n' > "${stub}/launchctl"
+chmod +x "${stub}/launchctl"
+mkdir -p "${home}/la"
+echo precious > "${home}/evil.plist"
+printf 'NAME=svc\nIMAGE=img\nLABEL=../evil\n' > "${conf}/svc.conf"
+expect "container-launchd uninstall refuses LABEL=../evil" 1 -- \
+    env HOME="${home}" CONTAINER_LAUNCHD_AGENTS_DIR="${home}/la" "${BASH}" "${tmp}/container-launchd" svc uninstall
+has "  ... and says why" "LABEL must not contain /"
+check "  ... and deletes nothing outside LA_DIR" [ -f "${home}/evil.plist" ]
+
+# build: a relative BUILD_CONTEXT is the one in the current directory, even
+# with CDPATH pointing at another directory of that name.
+mkdir -p "${tmp}/work/ctx" "${tmp}/elsewhere/ctx"
+# shellcheck disable=SC2016 # expanded by the stub
+printf '#!/bin/sh\necho "stub: container $*"\necho "stub: cwd $(pwd -P)"\n' > "${stub}/container"
+printf 'NAME=svc\nIMAGE=img\nBUILD_CONTEXT=ctx\n' > "${conf}/svc.conf"
+expect "container-launchd build with CDPATH set" 0 -- \
+    in_dir "${tmp}/work" env CDPATH="${tmp}/elsewhere" HOME="${home}" "${BASH}" "${tmp}/container-launchd" svc build
+has "  ... builds in ./ctx" "stub: cwd ${tmp}/work/ctx"
+has "  ... for the configured platform" "stub: container build --platform linux/arm64 -t img -f Containerfile ."
+
+# --- probe.sh ----------------------------------------------------------------
+# Argument errors stop at the usage text, before `container` is looked for.
+
+for args in "" "--platform" "--platform linux/arm64" "-x" "--platform linux/arm64 -x"; do
+    # shellcheck disable=SC2086 # split the argument list on purpose
+    expect "probe.sh usage: '${args}'" 2 -- "${BASH}" "${ROOT}/probe.sh" ${args}
 done
 
 if [[ "${failures}" -gt 0 ]]; then
