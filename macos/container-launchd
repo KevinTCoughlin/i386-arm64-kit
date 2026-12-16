@@ -106,6 +106,10 @@ load_config() {
     [[ -z "${VOLUME_OWNER}" || "${VOLUME_OWNER}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]*)?$ ]] ||
         die "${CONFIG}: VOLUME_OWNER must be uid[:gid] or user[:group], got '${VOLUME_OWNER}'"
     LABEL="${LABEL:-local.container-launchd.${NAME}}"
+    # LABEL names the plist that install writes and uninstall deletes
+    # (LA_DIR/LABEL.plist): a / would put that file outside LA_DIR.
+    [[ -n "${LABEL}" && "${LABEL}" != */* && "${LABEL}" != *$'\n'* ]] ||
+        die "${CONFIG}: LABEL must not contain / or a newline, got '${LABEL}'"
     LOG="${LOG_DIR}/${NAME}.log"
     PLIST="${LA_DIR}/${LABEL}.plist"
 }
@@ -130,7 +134,7 @@ build_image() {
     [[ -n "${BUILD_CONTEXT}" ]] || die "image ${IMAGE} missing and no BUILD_CONTEXT set to build it"
     ensure_runtime
     log "building ${IMAGE} (${PLATFORM}) from ${BUILD_CONTEXT}"
-    (cd "${BUILD_CONTEXT}" && container build --platform "${PLATFORM}" -t "${IMAGE}" -f "${CONTAINERFILE}" .)
+    (CDPATH='' cd -- "${BUILD_CONTEXT}" && container build --platform "${PLATFORM}" -t "${IMAGE}" -f "${CONTAINERFILE}" .)
 }
 
 # Apple `container` named volumes start as a fresh root-owned ext4 with
