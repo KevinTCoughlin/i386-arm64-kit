@@ -182,7 +182,9 @@ render_plist() {
     for pair in "LABEL=${LABEL}" "SCRIPT=${SCRIPT_PATH}" "CONFIG=${CONFIG}" \
         "LOG=${LOG}" "EXIT_TIMEOUT=${exit_timeout}" "PATH=${PATH}"; do
         esc "${pair#*=}"
-        subst+=(-e "s#__${pair%%=*}__#${ESC}#g")
+        # Each template line has one token at most. Skip later substitutions
+        # after a match so values containing literal tokens stay intact.
+        subst+=(-e "s#__${pair%%=*}__#${ESC}#g" -e t)
     done
     sed "${subst[@]}" "${TEMPLATE}"
 }
