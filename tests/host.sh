@@ -399,6 +399,10 @@ expect "container-launchd plist for LABEL with & < > # \\ -->" 0 -- cl svc plist
 well_formed "  ... is well-formed XML"
 has "  ... and keeps the label" "<string>a&amp;b&lt;c&gt;#\\1 --&gt;</string>"
 
+printf 'NAME=svc\nIMAGE=img\nLABEL=svc__PATH__\n' > "${conf}/svc.conf"
+expect "container-launchd plist for LABEL containing a template token" 0 -- cl svc plist
+has "  ... keeps the literal token" "<string>svc__PATH__</string>"
+
 # A relative CONFIG path with CDPATH exported (cd prints the directory).
 printf 'NAME=svc\nIMAGE=img\n' > "${tmp}/cfg dir/svc.conf"
 expect "container-launchd relative CONFIG with CDPATH set" 0 -- \
