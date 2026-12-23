@@ -228,7 +228,7 @@ case "${prog}" in
     */*) ;;
     *)
         found=""
-        if [ -n "${PATH:-}" ]; then
+        if [ -n "${PATH+x}" ]; then
             path="${PATH}:"
             while [ -n "${path}" ]; do
                 dir="${path%%:*}"
