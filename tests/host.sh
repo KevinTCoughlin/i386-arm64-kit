@@ -256,6 +256,7 @@ if [[ "${BASH_VERSINFO[0]}" -gt 4 || ("${BASH_VERSINFO[0]}" -eq 4 && "${BASH_VER
     # an executable path on PATH because qemu-user does not search PATH.
     expect "  ... run-i386 resolves builtin-named executable in PATH" 0 -- sh "${run_copy}" echo hi
     has "  ... passing an executable path (not bare echo)" "/echo] [hi]"
+    # shellcheck disable=SC2016
     expect "  ... empty PATH searches the current directory" 0 -- \
         sh -c 'cd "$1" && PATH="" /bin/sh "$2" stub-qemu-i386' sh "${tmp}" "${run_copy}"
     has "  ... passing the local executable to qemu" "[./stub-qemu-i386]"
