@@ -514,6 +514,130 @@ for args in "" "--platform" "--platform linux/arm64" "-x" "--platform linux/arm6
     expect "probe.sh usage: '${args}'" 2 -- "${BASH}" "${ROOT}/probe.sh" ${args}
 done
 
+# End-to-end probe.sh tests with a stub `container` (and on Linux without
+# plutil, a python3 shim for `plutil -extract KEY raw -o - FILE`).
+pstub="${tmp}/pstub"
+proot="${tmp}/proot"
+pcache="${tmp}/pcache"
+mkdir -p "${pstub}" "${proot}/dir1/srv" "${proot}/dir2" "${proot}/workdir" "${pcache}/i386-arm64-kit"
+printf '#!/bin/sh\necho nonexec\n' > "${proot}/dir1/nonexec"
+chmod 0644 "${proot}/dir1/nonexec"
+# Minimal 20-byte little-endian ELF32 i386 header (e_machine = 3).
+printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\002\000\003\000' > "${proot}/dir2/srv"
+printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\002\000\003\000' > "${proot}/dir2/nonexec"
+printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\002\000\003\000' > "${proot}/dir2/localbin"
+printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\002\000\003\000' > "${proot}/workdir/wdonly"
+printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\002\000\003\000' > "${proot}/workdir/localbin"
+chmod 0755 "${proot}/dir2/srv" "${proot}/dir2/nonexec" "${proot}/dir2/localbin" "${proot}/workdir/wdonly" "${proot}/workdir/localbin"
+# shellcheck disable=SC2016 # $@ expands inside the wrapper
+printf '%s\n' '#!/bin/sh' 'exec "$@"' > "${pcache}/i386-arm64-kit/busybox"
+chmod 0755 "${pcache}/i386-arm64-kit/busybox"
+cat > "${proot}/inspect-path.json" <<EOF
+[
+  {
+    "variants": [
+      {"config": {"os": "linux", "architecture": "arm64", "config": {"Env": ["PATH=${proot}/dir1:${proot}/dir2"]}}}
+    ]
+  }
+]
+EOF
+cat > "${proot}/inspect-attestation.json" <<EOF
+[
+  {
+    "variants": [
+      {"config": {}},
+      {"config": {"os": "linux", "architecture": "arm64", "config": {"Env": ["PATH=${proot}/dir2"]}}}
+    ]
+  }
+]
+EOF
+cat > "${proot}/inspect-empty-path.json" <<EOF
+[
+  {
+    "variants": [
+      {"config": {"os": "linux", "architecture": "arm64", "config": {"Env": ["PATH=:${proot}/dir2"]}}}
+    ]
+  }
+]
+EOF
+cat > "${pstub}/container" <<'EOF'
+#!/bin/sh
+if [ "$1" = image ] && [ "$2" = inspect ]; then
+    cat "${PROBE_INSPECT}"
+    exit 0
+fi
+if [ "$1" = run ]; then
+    probe_dir=""
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            -v)
+                case "$2" in
+                    *:/probe) probe_dir="${2%:/probe}" ;;
+                    *) ;;
+                esac
+                shift 2
+                ;;
+            /probe/inner.sh)
+                shift
+                break
+                ;;
+            *) shift ;;
+        esac
+    done
+    sed "s|^B=/probe/busybox$|B=${probe_dir}/busybox|" "${probe_dir}/inner.sh" > "${probe_dir}/inner.local.sh"
+    cd "${PROBE_WORKDIR}" || exit 1
+    exec /bin/sh "${probe_dir}/inner.local.sh" "$@"
+fi
+exit 1
+EOF
+chmod 0755 "${pstub}/container"
+if ! command -v plutil > /dev/null 2>&1 && command -v python3 > /dev/null 2>&1; then
+    cat > "${pstub}/plutil" <<'EOF'
+#!/bin/sh
+exec python3 -c '
+import json, sys
+key, path = sys.argv[2], sys.argv[6]
+cur = json.load(open(path))
+for part in key.split("."):
+    if isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
+        cur = cur[int(part)]
+    elif isinstance(cur, dict) and part in cur:
+        cur = cur[part]
+    else:
+        sys.exit(1)
+if isinstance(cur, dict):
+    print("\n".join(cur.keys()))
+elif isinstance(cur, list):
+    print("\n".join(str(x) for x in cur))
+else:
+    print(cur)
+' "$@"
+EOF
+    chmod 0755 "${pstub}/plutil"
+fi
+sed "s|^export PATH=.*|export PATH=\"${pstub}:\${PATH}\"|" "${ROOT}/probe.sh" > "${tmp}/probe.sh"
+if command -v plutil > /dev/null 2>&1 || command -v python3 > /dev/null 2>&1; then
+    expect "probe.sh resolves executable binaries along PATH" 0 -- \
+        env XDG_CACHE_HOME="${pcache}" PROBE_INSPECT="${proot}/inspect-path.json" PROBE_WORKDIR="${proot}/workdir" \
+        "${BASH}" "${tmp}/probe.sh" example:test srv nonexec wdonly
+    has "  ... skips directory in PATH to find executable srv" "srv -> ${proot}/dir2/srv"
+    has "  ... skips non-executable file in PATH to find nonexec" "nonexec -> ${proot}/dir2/nonexec"
+    check "  ... does not resolve bare name from WORKDIR when absent from PATH" \
+        grep -Eq '^[[:space:]]+wdonly[[:space:]]+not found in image$' "${tmp}/out"
+
+    expect "probe.sh treats an empty PATH segment as WORKDIR (.)" 0 -- \
+        env XDG_CACHE_HOME="${pcache}" PROBE_INSPECT="${proot}/inspect-empty-path.json" PROBE_WORKDIR="${proot}/workdir" \
+        "${BASH}" "${tmp}/probe.sh" example:test localbin
+    has "  ... finds localbin in WORKDIR ahead of later PATH entries" "localbin -> ${proot}/workdir/localbin"
+
+    expect "probe.sh skips architecture-less variants in inspect JSON" 0 -- \
+        env XDG_CACHE_HOME="${pcache}" PROBE_INSPECT="${proot}/inspect-attestation.json" PROBE_WORKDIR="${proot}/workdir" \
+        "${BASH}" "${tmp}/probe.sh" example:test srv
+    has "  ... probes the following linux/arm64 variant" "srv -> ${proot}/dir2/srv"
+else
+    echo "skip probe.sh end-to-end tests (no plutil or python3)"
+fi
+
 if [[ "${failures}" -gt 0 ]]; then
     echo "host.sh: ${failures} failure(s)" >&2
     exit 1
