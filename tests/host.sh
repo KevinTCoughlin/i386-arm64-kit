@@ -256,6 +256,7 @@ if [[ "${BASH_VERSINFO[0]}" -gt 4 || ("${BASH_VERSINFO[0]}" -eq 4 && "${BASH_VER
     # an executable path on PATH because qemu-user does not search PATH.
     expect "  ... run-i386 resolves builtin-named executable in PATH" 0 -- sh "${run_copy}" echo hi
     has "  ... passing an executable path (not bare echo)" "/echo] [hi]"
+    # shellcheck disable=SC2016
     expect "  ... empty PATH searches the current directory" 0 -- \
         sh -c 'cd "$1" && PATH="" /bin/sh "$2" stub-qemu-i386' sh "${tmp}" "${run_copy}"
     has "  ... passing the local executable to qemu" "[./stub-qemu-i386]"
@@ -486,6 +487,29 @@ expect "container-launchd build with CDPATH set" 0 -- \
 has "  ... builds in ./ctx" "stub: cwd ${tmp}/work/ctx"
 has "  ... for the configured platform" "stub: container build --platform linux/arm64 -t img -f Containerfile ."
 
+# status: `last exit code = 0` must print `(last exit 0)` rather than `-`
+# (awk treats numeric string "0" as falsy), and a stopped container whose
+# image name contains "running" must not be reported as running.
+# shellcheck disable=SC2016 # expanded by the stub
+printf '%s\n' '#!/bin/sh' \
+    'if [ "$1" = print ]; then printf "\tstate = not running\n\tlast exit code = 0\n"; fi' \
+    > "${stub}/launchctl"
+# shellcheck disable=SC2016 # expanded by the stub
+printf '%s\n' '#!/bin/sh' \
+    'case "$1" in' \
+    '    list) printf "ID\tIMAGE\tOS\tARCH\tSTATE\n%s\tlocalhost/my-running-app:latest\tlinux\tarm64\t%s\n" svc "${STUB_STATE}" ;;' \
+    '    image) exit 0 ;;' \
+    'esac' > "${stub}/container"
+chmod +x "${stub}/launchctl" "${stub}/container"
+printf 'NAME=svc\nIMAGE=localhost/my-running-app:latest\n' > "${conf}/svc.conf"
+expect "container-launchd status with exit 0 and stopped image containing 'running'" 0 -- \
+    env HOME="${home}" STUB_STATE=stopped "${BASH}" "${tmp}/container-launchd" svc status
+has "  ... reports exit code 0" "not running (last exit 0)"
+has "  ... reports stopped container as not running" "container:  svc not running"
+expect "container-launchd status with running container" 0 -- \
+    env HOME="${home}" STUB_STATE=running "${BASH}" "${tmp}/container-launchd" svc status
+has "  ... reports running container as running" "container:  svc running"
+
 # --- probe.sh ----------------------------------------------------------------
 # Argument errors stop at the usage text, before `container` is looked for.
 
@@ -493,6 +517,130 @@ for args in "" "--platform" "--platform linux/arm64" "-x" "--platform linux/arm6
     # shellcheck disable=SC2086 # split the argument list on purpose
     expect "probe.sh usage: '${args}'" 2 -- "${BASH}" "${ROOT}/probe.sh" ${args}
 done
+
+# End-to-end probe.sh tests with a stub `container` (and on Linux without
+# plutil, a python3 shim for `plutil -extract KEY raw -o - FILE`).
+pstub="${tmp}/pstub"
+proot="${tmp}/proot"
+pcache="${tmp}/pcache"
+mkdir -p "${pstub}" "${proot}/dir1/srv" "${proot}/dir2" "${proot}/workdir" "${pcache}/i386-arm64-kit"
+printf '#!/bin/sh\necho nonexec\n' > "${proot}/dir1/nonexec"
+chmod 0644 "${proot}/dir1/nonexec"
+# Minimal 20-byte little-endian ELF32 i386 header (e_machine = 3).
+printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\002\000\003\000' > "${proot}/dir2/srv"
+printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\002\000\003\000' > "${proot}/dir2/nonexec"
+printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\002\000\003\000' > "${proot}/dir2/localbin"
+printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\002\000\003\000' > "${proot}/workdir/wdonly"
+printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\002\000\003\000' > "${proot}/workdir/localbin"
+chmod 0755 "${proot}/dir2/srv" "${proot}/dir2/nonexec" "${proot}/dir2/localbin" "${proot}/workdir/wdonly" "${proot}/workdir/localbin"
+# shellcheck disable=SC2016 # $@ expands inside the wrapper
+printf '%s\n' '#!/bin/sh' 'exec "$@"' > "${pcache}/i386-arm64-kit/busybox"
+chmod 0755 "${pcache}/i386-arm64-kit/busybox"
+cat > "${proot}/inspect-path.json" <<EOF
+[
+  {
+    "variants": [
+      {"config": {"os": "linux", "architecture": "arm64", "config": {"Env": ["PATH=${proot}/dir1:${proot}/dir2"]}}}
+    ]
+  }
+]
+EOF
+cat > "${proot}/inspect-attestation.json" <<EOF
+[
+  {
+    "variants": [
+      {"config": {}},
+      {"config": {"os": "linux", "architecture": "arm64", "config": {"Env": ["PATH=${proot}/dir2"]}}}
+    ]
+  }
+]
+EOF
+cat > "${proot}/inspect-empty-path.json" <<EOF
+[
+  {
+    "variants": [
+      {"config": {"os": "linux", "architecture": "arm64", "config": {"Env": ["PATH=:${proot}/dir2"]}}}
+    ]
+  }
+]
+EOF
+cat > "${pstub}/container" <<'EOF'
+#!/bin/sh
+if [ "$1" = image ] && [ "$2" = inspect ]; then
+    cat "${PROBE_INSPECT}"
+    exit 0
+fi
+if [ "$1" = run ]; then
+    probe_dir=""
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            -v)
+                case "$2" in
+                    *:/probe) probe_dir="${2%:/probe}" ;;
+                    *) ;;
+                esac
+                shift 2
+                ;;
+            /probe/inner.sh)
+                shift
+                break
+                ;;
+            *) shift ;;
+        esac
+    done
+    sed "s|^B=/probe/busybox$|B=${probe_dir}/busybox|" "${probe_dir}/inner.sh" > "${probe_dir}/inner.local.sh"
+    cd "${PROBE_WORKDIR}" || exit 1
+    exec /bin/sh "${probe_dir}/inner.local.sh" "$@"
+fi
+exit 1
+EOF
+chmod 0755 "${pstub}/container"
+if ! command -v plutil > /dev/null 2>&1 && command -v python3 > /dev/null 2>&1; then
+    cat > "${pstub}/plutil" <<'EOF'
+#!/bin/sh
+exec python3 -c '
+import json, sys
+key, path = sys.argv[2], sys.argv[6]
+cur = json.load(open(path))
+for part in key.split("."):
+    if isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
+        cur = cur[int(part)]
+    elif isinstance(cur, dict) and part in cur:
+        cur = cur[part]
+    else:
+        sys.exit(1)
+if isinstance(cur, dict):
+    print("\n".join(cur.keys()))
+elif isinstance(cur, list):
+    print("\n".join(str(x) for x in cur))
+else:
+    print(cur)
+' "$@"
+EOF
+    chmod 0755 "${pstub}/plutil"
+fi
+sed "s|^export PATH=.*|export PATH=\"${pstub}:\${PATH}\"|" "${ROOT}/probe.sh" > "${tmp}/probe.sh"
+if command -v plutil > /dev/null 2>&1 || command -v python3 > /dev/null 2>&1; then
+    expect "probe.sh resolves executable binaries along PATH" 0 -- \
+        env XDG_CACHE_HOME="${pcache}" PROBE_INSPECT="${proot}/inspect-path.json" PROBE_WORKDIR="${proot}/workdir" \
+        "${BASH}" "${tmp}/probe.sh" example:test srv nonexec wdonly
+    has "  ... skips directory in PATH to find executable srv" "srv -> ${proot}/dir2/srv"
+    has "  ... skips non-executable file in PATH to find nonexec" "nonexec -> ${proot}/dir2/nonexec"
+    check "  ... does not resolve bare name from WORKDIR when absent from PATH" \
+        grep -Eq '^[[:space:]]+wdonly[[:space:]]+not found in image$' "${tmp}/out"
+
+    expect "probe.sh treats an empty PATH segment as WORKDIR (.)" 0 -- \
+        env XDG_CACHE_HOME="${pcache}" PROBE_INSPECT="${proot}/inspect-empty-path.json" PROBE_WORKDIR="${proot}/workdir" \
+        "${BASH}" "${tmp}/probe.sh" example:test localbin
+    has "  ... finds localbin in WORKDIR ahead of later PATH entries" "localbin -> ${proot}/workdir/localbin"
+
+    expect "probe.sh skips architecture-less variants in inspect JSON" 0 -- \
+        env XDG_CACHE_HOME="${pcache}" PROBE_INSPECT="${proot}/inspect-attestation.json" PROBE_WORKDIR="${proot}/workdir" \
+        "${BASH}" "${tmp}/probe.sh" example:test srv
+    has "  ... probes the following linux/arm64 variant" "srv -> ${proot}/dir2/srv"
+else
+    echo "skip probe.sh end-to-end tests (no plutil or python3)"
+fi
 
 if [[ "${failures}" -gt 0 ]]; then
     echo "host.sh: ${failures} failure(s)" >&2

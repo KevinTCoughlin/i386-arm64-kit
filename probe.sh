@@ -68,9 +68,10 @@ select_variant() {
     container image inspect "${image}" > "${tmp}/inspect.json"
     chosen=""
     local fallback="" i=0 arch os
-    while arch=$(get "0.variants.${i}.config.architecture"); do
+    while get "0.variants.${i}" >/dev/null; do
+        arch=$(get "0.variants.${i}.config.architecture" || true)
         os=$(get "0.variants.${i}.config.os" || echo linux)
-        if [[ "${os}" == "linux" && "${arch}" != "unknown" ]]; then
+        if [[ "${os}" == "linux" && -n "${arch}" && "${arch}" != "unknown" ]]; then
             if [[ -n "${want_arch}" ]]; then
                 [[ "${arch}" == "${want_arch}" ]] && chosen="${i}"
             elif [[ "${arch}" == "arm64" ]]; then
@@ -133,13 +134,29 @@ for want in "$@"; do
     case $p in
         */*) ;;
         *)
-            old_ifs=$IFS
-            IFS=:
-            for d in $path_var; do
-                if [ -e "$d/$p" ]; then p=$d/$p; break; fi
-            done
-            IFS=$old_ifs
+            found=""
+            if [ -n "${path_var}" ]; then
+                rest="${path_var}:"
+                while [ -n "${rest}" ]; do
+                    d="${rest%%:*}"
+                    rest="${rest#*:}"
+                    cand="${d:-.}/${p}"
+                    if [ -f "${cand}" ] && [ -x "${cand}" ]; then
+                        found="${cand}"
+                        break
+                    fi
+                done
+            fi
+            if [ -z "${found}" ]; then
+                echo "$want|$want|missing"
+                continue
+            fi
+            p="${found}"
             ;;
+    esac
+    case $p in
+        -*) p="./$p" ;;
+        *) ;;
     esac
     r=$($B readlink -f "$p" 2>/dev/null) || r=$p
     if [ ! -f "$r" ]; then echo "$want|$r|missing"; continue; fi
