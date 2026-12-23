@@ -483,6 +483,29 @@ expect "container-launchd build with CDPATH set" 0 -- \
 has "  ... builds in ./ctx" "stub: cwd ${tmp}/work/ctx"
 has "  ... for the configured platform" "stub: container build --platform linux/arm64 -t img -f Containerfile ."
 
+# status: `last exit code = 0` must print `(last exit 0)` rather than `-`
+# (awk treats numeric string "0" as falsy), and a stopped container whose
+# image name contains "running" must not be reported as running.
+# shellcheck disable=SC2016 # expanded by the stub
+printf '%s\n' '#!/bin/sh' \
+    'if [ "$1" = print ]; then printf "\tstate = not running\n\tlast exit code = 0\n"; fi' \
+    > "${stub}/launchctl"
+# shellcheck disable=SC2016 # expanded by the stub
+printf '%s\n' '#!/bin/sh' \
+    'case "$1" in' \
+    '    list) printf "ID\tIMAGE\tOS\tARCH\tSTATE\n%s\tlocalhost/my-running-app:latest\tlinux\tarm64\t%s\n" svc "${STUB_STATE}" ;;' \
+    '    image) exit 0 ;;' \
+    'esac' > "${stub}/container"
+chmod +x "${stub}/launchctl" "${stub}/container"
+printf 'NAME=svc\nIMAGE=localhost/my-running-app:latest\n' > "${conf}/svc.conf"
+expect "container-launchd status with exit 0 and stopped image containing 'running'" 0 -- \
+    env HOME="${home}" STUB_STATE=stopped "${BASH}" "${tmp}/container-launchd" svc status
+has "  ... reports exit code 0" "not running (last exit 0)"
+has "  ... reports stopped container as not running" "container:  svc not running"
+expect "container-launchd status with running container" 0 -- \
+    env HOME="${home}" STUB_STATE=running "${BASH}" "${tmp}/container-launchd" svc status
+has "  ... reports running container as running" "container:  svc running"
+
 # --- probe.sh ----------------------------------------------------------------
 # Argument errors stop at the usage text, before `container` is looked for.
 

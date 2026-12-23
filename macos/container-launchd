@@ -125,7 +125,7 @@ ensure_runtime() {
 }
 
 is_running() {
-    container list 2>/dev/null | awk -v n="${NAME}" '$1==n && /running/ {f=1} END {exit !f}'
+    container list 2>/dev/null | awk -v n="${NAME}" '$1==n {for (i=2; i<=NF; i++) if ($i=="running") f=1} END {exit !f}'
 }
 
 image_exists() { container image inspect "${IMAGE}" >/dev/null 2>&1; }
@@ -280,7 +280,7 @@ cmd_status() {
     local agent
     agent=$(launchctl print "${GUI}/${LABEL}" 2>/dev/null || true)
     printf 'agent:      %s\n' "${LABEL}"
-    awk -F'= ' '/^\tstate =/ {s=$2} /last exit code =/ {e=$2} END {printf "            %s (last exit %s)\n", s ? s : "not loaded", e ? e : "-"}' <<< "${agent}"
+    awk -F'= ' '/^\tstate =/ {s=$2} /last exit code =/ {e=$2} END {printf "            %s (last exit %s)\n", length(s) ? s : "not loaded", length(e) ? e : "-"}' <<< "${agent}"
     printf 'container:  '
     if is_running; then echo "${NAME} running"; else echo "${NAME} not running"; fi
     printf 'image:      '
