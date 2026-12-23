@@ -237,6 +237,29 @@ if [[ "${BASH_VERSINFO[0]}" -gt 4 || ("${BASH_VERSINFO[0]}" -eq 4 && "${BASH_VER
     check "  ... run-i386 is valid sh" sh -n "${root}/usr/local/bin/run-i386"
     expect "  ... run-i386 without a program" 2 -- sh "${root}/usr/local/bin/run-i386"
     expect "  ... run-i386 with an unknown program" 127 -- sh "${root}/usr/local/bin/run-i386" no-such-program-i386
+    # Point a copy of run-i386 at a stub qemu-i386 to test PATH lookup and
+    # argument forwarding end to end.
+    stub_qemu="${tmp}/stub-qemu-i386"
+    # shellcheck disable=SC2016 # $1/$* expand inside the stub
+    printf '%s\n' '#!/bin/sh' 'printf "qemu-args:"; for a in "$@"; do printf " [%s]" "$a"; done; printf "\n"' > "${stub_qemu}"
+    chmod +x "${stub_qemu}"
+    run_copy="${tmp}/run-i386-stub"
+    sed "s|/usr/local/bin/qemu-i386|${stub_qemu}|g" "${root}/usr/local/bin/run-i386" > "${run_copy}"
+    chmod +x "${run_copy}"
+    # Flag-like names (-v, -p, --bogus) must fail lookup with 127 instead of
+    # being parsed as options to `command -v`.
+    for flag_prog in -v -p --bogus; do
+        expect "  ... run-i386 rejects unknown ${flag_prog}" 127 -- sh "${run_copy}" "${flag_prog}"
+        has "  ... and reports ${flag_prog} not found" "run-i386: ${flag_prog}: not found"
+    done
+    # A program sharing a name with a /bin/sh builtin (echo) must resolve to
+    # an executable path on PATH because qemu-user does not search PATH.
+    expect "  ... run-i386 resolves builtin-named executable in PATH" 0 -- sh "${run_copy}" echo hi
+    has "  ... passing an executable path (not bare echo)" "/echo] [hi]"
+    # A relative path starting with - must be prefixed with ./ so qemu-i386
+    # does not parse it as a QEMU flag.
+    expect "  ... run-i386 guards leading-dash relative path" 0 -- sh "${run_copy}" -dir/app arg1
+    has "  ... passing ./-dir/app to qemu" "[./-dir/app] [arg1]"
     check "  ... empties the apt lists" [ ! -e "${root}/var/lib/apt/lists/deb.debian.org_Packages" ]
 
     new_root dynamic

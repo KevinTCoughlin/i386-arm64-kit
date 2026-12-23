@@ -215,7 +215,10 @@ install_runner() {
         write_exec "${R}${BIN_DIR}/run-i386" "i386 runs natively here." 'exec "$@"'
         return
     fi
-    # qemu-user does not search PATH for the guest program, so do it here.
+    # qemu-user does not search PATH for the guest program, so resolve it here.
+    # Walk PATH directly instead of `command -v`, which parses flag-like names
+    # (-v, -p, --...) as options and returns bare shell builtin names (e.g.
+    # "echo") rather than an executable path.
     local lookup
     # shellcheck disable=SC2016 # expanded by /bin/sh at runtime
     lookup='[ "$#" -gt 0 ] || { echo "usage: run-i386 PROGRAM [ARGS...]" >&2; exit 2; }
@@ -223,7 +226,27 @@ prog=$1
 shift
 case "${prog}" in
     */*) ;;
-    *) prog=$(command -v "${prog}") || { echo "run-i386: ${prog}: not found" >&2; exit 127; } ;;
+    *)
+        found=""
+        if [ -n "${PATH:-}" ]; then
+            path="${PATH}:"
+            while [ -n "${path}" ]; do
+                dir="${path%%:*}"
+                path="${path#*:}"
+                cand="${dir:-.}/${prog}"
+                if [ -f "${cand}" ] && [ -x "${cand}" ]; then
+                    found="${cand}"
+                    break
+                fi
+            done
+        fi
+        [ -n "${found}" ] || { echo "run-i386: ${prog}: not found" >&2; exit 127; }
+        prog="${found}"
+        ;;
+esac
+case "${prog}" in
+    -*) prog="./${prog}" ;;
+    *) ;;
 esac'
     # shellcheck disable=SC2016 # expanded by /bin/sh at runtime
     qemu_exec "${QEMU}" '"${prog}"'
