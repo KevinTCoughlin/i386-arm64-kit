@@ -198,8 +198,36 @@ if [[ "${BASH_VERSINFO[0]}" -gt 4 || ("${BASH_VERSINFO[0]}" -eq 4 && "${BASH_VER
     logged "  ... installs native + :i386 packages in one go" \
         "apt-get install -y --no-install-recommends ca-certificates curl procps libc6:i386 libgcc-s1:i386 libstdc++6:i386 zlib1g:i386 libfoo:i386 libbar:i386 libcurl4t64:i386"
     check "  ... installs no qemu" [ ! -e "${root}/usr/local/bin/qemu-i386" ]
+    check "  ... run-i386 is valid sh" sh -n "${root}/usr/local/bin/run-i386"
     expect "  ... run-i386 is a plain exec" 0 -- sh "${root}/usr/local/bin/run-i386" echo plain exec
     has "  ... (output)" "plain exec"
+    expect "  ... run-i386 without a program" 2 -- sh "${root}/usr/local/bin/run-i386"
+    has "  ... prints usage" "usage: run-i386 PROGRAM"
+    mkdir -p "${tmp}/dashwd/-dir"
+    # shellcheck disable=SC2016 # $* expands inside the fixture script
+    printf '%s\n' '#!/bin/sh' 'echo "dash-dir ran: $*"' > "${tmp}/dashwd/-dir/app"
+    # shellcheck disable=SC2016 # $* expands inside the fixture script
+    printf '%s\n' '#!/bin/sh' 'echo "dash-cmd ran: $*"' > "${tmp}/dashwd/-dir/-cmd"
+    chmod +x "${tmp}/dashwd/-dir/app" "${tmp}/dashwd/-dir/-cmd"
+    expect "  ... run-i386 runs a leading-dash relative path" 0 -- \
+        in_dir "${tmp}/dashwd" sh "${root}/usr/local/bin/run-i386" -dir/app arg1
+    has "  ... (output)" "dash-dir ran: arg1"
+    expect "  ... run-i386 runs a leading-dash program from PATH" 0 -- \
+        in_dir "${tmp}/dashwd" env PATH="-dir:${PATH}" sh "${root}/usr/local/bin/run-i386" -cmd arg2
+    has "  ... (output)" "dash-cmd ran: arg2"
+    expect "  ... run-i386 does not parse -l as an exec option" 127 -- \
+        sh "${root}/usr/local/bin/run-i386" -l /bin/echo hi
+    expect "  ... run-i386 does not parse -- as an exec option" 127 -- \
+        sh "${root}/usr/local/bin/run-i386" -- /bin/echo hi
+    if command -v dash > /dev/null 2>&1; then
+        expect "  ... run-i386 works under dash" 0 -- dash "${root}/usr/local/bin/run-i386" echo dash ok
+        has "  ... (dash output)" "dash ok"
+        expect "  ... run-i386 runs leading-dash relative path under dash" 0 -- \
+            in_dir "${tmp}/dashwd" dash "${root}/usr/local/bin/run-i386" -dir/app arg1
+        has "  ... (dash path output)" "dash-dir ran: arg1"
+        expect "  ... run-i386 rejects unknown -l under dash" 127 -- \
+            dash "${root}/usr/local/bin/run-i386" -l /bin/echo hi
+    fi
     expect "  ... the launcher runs a target with a space and a quote" 0 -- sh "${root}/usr/local/bin/srv" a 'b c'
     has "  ... (output)" "target ran: a b c"
     check "  ... the launcher replaced the symlink" [ ! -L "${root}/usr/local/bin/srv" ]
