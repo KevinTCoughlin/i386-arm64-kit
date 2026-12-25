@@ -211,21 +211,14 @@ install_emulator() {
 }
 
 install_runner() {
-    if [[ "${EMULATE}" == "0" ]]; then
-        # shellcheck disable=SC2016 # expanded by /bin/sh at runtime
-        write_exec "${R}${BIN_DIR}/run-i386" "i386 runs natively here." \
-            '[ "$#" -gt 0 ] || { echo "usage: run-i386 PROGRAM [ARGS...]" >&2; exit 2; }
-exec -- "$@"'
-        return
-    fi
-    # qemu-user does not search PATH for the guest program, so resolve it here.
+    local usage_check resolve_prog
+    # shellcheck disable=SC2016 # expanded by /bin/sh at runtime
+    usage_check='[ "$#" -gt 0 ] || { echo "usage: run-i386 PROGRAM [ARGS...]" >&2; exit 2; }'
     # Walk PATH directly instead of `command -v`, which parses flag-like names
     # (-v, -p, --...) as options and returns bare shell builtin names (e.g.
     # "echo") rather than an executable path.
-    local lookup
     # shellcheck disable=SC2016 # expanded by /bin/sh at runtime
-    lookup='[ "$#" -gt 0 ] || { echo "usage: run-i386 PROGRAM [ARGS...]" >&2; exit 2; }
-prog=$1
+    resolve_prog='prog=$1
 shift
 case "${prog}" in
     */*) ;;
@@ -251,10 +244,33 @@ case "${prog}" in
     -*) prog="./${prog}" ;;
     *) ;;
 esac'
+    if [[ "${EMULATE}" == "0" ]]; then
+        # POSIX /bin/sh (dash on Debian/Ubuntu) rejects `exec --`, while
+        # bash-based /bin/sh parses a leading `-` as an exec option (-l, -c, -a).
+        # Keep the common non-dash case a plain `exec "$@"`, and resolve
+        # leading-dash program names to a non-dash path before exec.
+        local native_head native_tail
+        # shellcheck disable=SC2016 # expanded by /bin/sh at runtime
+        native_head='case "$1" in
+    -*)'
+        # shellcheck disable=SC2016 # expanded by /bin/sh at runtime
+        native_tail='        exec "${prog}" "$@"
+        ;;
+    *) exec "$@" ;;
+esac'
+        write_exec "${R}${BIN_DIR}/run-i386" "i386 runs natively here." \
+            "${usage_check}
+${native_head}
+${resolve_prog}
+${native_tail}"
+        return
+    fi
+    # qemu-user does not search PATH for the guest program, so resolve it here.
     # shellcheck disable=SC2016 # expanded by /bin/sh at runtime
     qemu_exec "${QEMU}" '"${prog}"'
     write_exec "${R}${BIN_DIR}/run-i386" "run an i386 program under qemu-i386." \
-        "${lookup}
+        "${usage_check}
+${resolve_prog}
 ${EXEC_LINE}"
 }
 
