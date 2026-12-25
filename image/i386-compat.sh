@@ -212,7 +212,10 @@ install_emulator() {
 
 install_runner() {
     if [[ "${EMULATE}" == "0" ]]; then
-        write_exec "${R}${BIN_DIR}/run-i386" "i386 runs natively here." 'exec "$@"'
+        # shellcheck disable=SC2016 # expanded by /bin/sh at runtime
+        write_exec "${R}${BIN_DIR}/run-i386" "i386 runs natively here." \
+            '[ "$#" -gt 0 ] || { echo "usage: run-i386 PROGRAM [ARGS...]" >&2; exit 2; }
+exec -- "$@"'
         return
     fi
     # qemu-user does not search PATH for the guest program, so resolve it here.

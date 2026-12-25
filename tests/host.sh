@@ -200,6 +200,17 @@ if [[ "${BASH_VERSINFO[0]}" -gt 4 || ("${BASH_VERSINFO[0]}" -eq 4 && "${BASH_VER
     check "  ... installs no qemu" [ ! -e "${root}/usr/local/bin/qemu-i386" ]
     expect "  ... run-i386 is a plain exec" 0 -- sh "${root}/usr/local/bin/run-i386" echo plain exec
     has "  ... (output)" "plain exec"
+    expect "  ... run-i386 without a program" 2 -- sh "${root}/usr/local/bin/run-i386"
+    has "  ... prints usage" "usage: run-i386 PROGRAM"
+    mkdir -p "${tmp}/dashwd/-dir"
+    # shellcheck disable=SC2016 # $* expands inside the fixture script
+    printf '%s\n' '#!/bin/sh' 'echo "dash-dir ran: $*"' > "${tmp}/dashwd/-dir/app"
+    chmod +x "${tmp}/dashwd/-dir/app"
+    expect "  ... run-i386 runs a leading-dash relative path" 0 -- \
+        in_dir "${tmp}/dashwd" sh "${root}/usr/local/bin/run-i386" -dir/app arg1
+    has "  ... (output)" "dash-dir ran: arg1"
+    expect "  ... run-i386 does not parse -l as an exec option" 127 -- \
+        sh "${root}/usr/local/bin/run-i386" -l /bin/echo hi
     expect "  ... the launcher runs a target with a space and a quote" 0 -- sh "${root}/usr/local/bin/srv" a 'b c'
     has "  ... (output)" "target ran: a b c"
     check "  ... the launcher replaced the symlink" [ ! -L "${root}/usr/local/bin/srv" ]
