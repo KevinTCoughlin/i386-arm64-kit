@@ -167,7 +167,13 @@ for want in "$@"; do
     elif [ "$#" -lt 20 ] || [ "$1 $2 $3 $4" != "127 69 76 70" ]; then
         echo "$want|$r|other"
     else
-        echo "$want|$r|elf|$5|$(( ${19} + ${20} * 256 ))"
+        # EI_DATA (byte 6) determines the byte order of e_machine.
+        if [ "$6" = 2 ]; then
+            machine=$(( ${19} * 256 + ${20} ))
+        else
+            machine=$(( ${19} + ${20} * 256 ))
+        fi
+        echo "$want|$r|elf|$5|$machine"
     fi
 done
 INNER
