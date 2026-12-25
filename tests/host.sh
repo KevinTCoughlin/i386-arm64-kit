@@ -526,6 +526,8 @@ pcache="${tmp}/pcache"
 mkdir -p "${pstub}" "${proot}/dir1/srv" "${proot}/dir2" "${proot}/workdir" "${pcache}/i386-arm64-kit"
 printf '#!/bin/sh\necho nonexec\n' > "${proot}/dir1/nonexec"
 chmod 0644 "${proot}/dir1/nonexec"
+# Big-endian ELF32 ARM header (e_machine = 40).
+printf '\177ELF\001\002\001\000\000\000\000\000\000\000\000\000\000\002\000\050' > "${proot}/armbe"
 # Minimal 20-byte little-endian ELF32 i386 header (e_machine = 3).
 printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\002\000\003\000' > "${proot}/dir2/srv"
 printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\002\000\003\000' > "${proot}/dir2/nonexec"
@@ -623,7 +625,8 @@ sed "s|^export PATH=.*|export PATH=\"${pstub}:\${PATH}\"|" "${ROOT}/probe.sh" > 
 if command -v plutil > /dev/null 2>&1 || command -v python3 > /dev/null 2>&1; then
     expect "probe.sh resolves executable binaries along PATH" 0 -- \
         env XDG_CACHE_HOME="${pcache}" PROBE_INSPECT="${proot}/inspect-path.json" PROBE_WORKDIR="${proot}/workdir" \
-        "${BASH}" "${tmp}/probe.sh" example:test srv nonexec wdonly
+        "${BASH}" "${tmp}/probe.sh" example:test srv nonexec wdonly "${proot}/armbe"
+    has "  ... reads big-endian ELF machine IDs" "ELF32 arm      32-bit ARM"
     has "  ... skips directory in PATH to find executable srv" "srv -> ${proot}/dir2/srv"
     has "  ... skips non-executable file in PATH to find nonexec" "nonexec -> ${proot}/dir2/nonexec"
     check "  ... does not resolve bare name from WORKDIR when absent from PATH" \
