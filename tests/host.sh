@@ -492,6 +492,37 @@ for mb in 08 010; do
     has "  ... runs the service" "stub: container run --name svc --rm --memory 1G --cpus 2 --volume vol:/data --volume ${home}/abs path:/x img"
 done
 
+# When serve's own stdout/stderr are open on LOG without O_APPEND (e.g.
+# redirected with `> LOG 2>&1` after prior output), rotate_log must reopen
+# them in append mode so writes land at offset 0 instead of creating a sparse
+# NUL hole at the old offset. On macOS, /dev/stdout and /dev/stderr are devfs
+# nodes so `[ /dev/stdout -ef LOG ]` is always false.
+rot_logs="${home}/logs-reopen"
+mkdir -p "${rot_logs}"
+# shellcheck disable=SC2016 # $* expands inside the stub
+printf '%s\n' '#!/bin/sh' 'echo "stub: container $*"' 'echo "stub: container err" >&2' > "${stub}/container"
+chmod +x "${stub}/container"
+printf 'NAME=svc\nIMAGE=img\nLOG_MAX_MB=1\nLOG_DIR="%s"\n' "${rot_logs}" > "${conf}/svc.conf"
+rot_rc=0
+{
+    head -c $((2 * 1024 * 1024)) /dev/zero | tr '\0' 'A'
+    env HOME="${home}" "${BASH}" "${tmp}/container-launchd" svc serve
+} > "${rot_logs}/svc.log" 2>&1 || rot_rc=$?
+check "container-launchd serve rotates when stdout/stderr point to LOG" [ "${rot_rc}" -eq 0 ]
+rot_size=$(wc -c < "${rot_logs}/svc.log")
+rot_size="${rot_size//[^0-9]/}"
+if [[ "${rot_size}" -gt 0 && "${rot_size}" -lt 4096 ]]; then
+    pass "  ... reopens stdout/stderr at offset 0 (no sparse NUL hole)"
+else
+    fail "  ... reopens stdout/stderr at offset 0 (no sparse NUL hole): size=${rot_size}"
+fi
+cp "${rot_logs}/svc.log" "${tmp}/out"
+has "  ... logs rotation to the reopened stdout" "rotated ${rot_logs}/svc.log"
+has "  ... logs container stderr to the reopened stderr" "stub: container err"
+check "  ... saved the previous log to .1" [ -f "${rot_logs}/svc.log.1" ]
+printf '#!/bin/sh\necho "stub: container $*"\n' > "${stub}/container"
+chmod +x "${stub}/container"
+
 # VOLUME_OWNER=uid:gid must chown when the group differs even if the user
 # already matches (e.g. VOLUME_OWNER=0:1000 on a fresh root-owned volume, or
 # after changing the configured group).
