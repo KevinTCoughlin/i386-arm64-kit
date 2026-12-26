@@ -142,6 +142,12 @@ build_image() {
 # With VOLUME_OWNER=uid:gid, chown the top of each named-volume mount first.
 chown_volumes() {
     [[ -n "${VOLUME_OWNER}" ]] || return 0
+    local owner_user="${VOLUME_OWNER%%:*}" owner_filter
+    if [[ "${VOLUME_OWNER}" == *:* ]]; then
+        owner_filter="\\( ! -user '${owner_user}' -o ! -group '${VOLUME_OWNER#*:}' \\)"
+    else
+        owner_filter="! -user '${owner_user}'"
+    fi
     local m src dst
     for m in ${MOUNTS[@]+"${MOUNTS[@]}"}; do
         src="${m%%:*}"
@@ -149,7 +155,7 @@ chown_volumes() {
         dst="${dst%%:*}"
         [[ "${src}" == /* || "${src}" == .* || "${src}" == "~"* ]] && continue
         container run --rm -u 0 -v "${src}:/v" --entrypoint sh "${IMAGE}" \
-            -c "find /v -maxdepth 1 ! -user '${VOLUME_OWNER%%:*}' -exec chown '${VOLUME_OWNER}' {} +" \
+            -c "find /v -maxdepth 1 ${owner_filter} -exec chown '${VOLUME_OWNER}' {} +" \
             || die "could not chown volume ${src} (for ${dst})"
     done
 }
