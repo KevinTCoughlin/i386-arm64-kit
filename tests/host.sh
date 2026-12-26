@@ -175,6 +175,14 @@ if [[ "${BASH_VERSINFO[0]}" -gt 4 || ("${BASH_VERSINFO[0]}" -eq 4 && "${BASH_VER
     KIT_EXTRA='lib*' expect "i386-compat.sh install rejects I386_EXTRA_PACKAGES='lib*'" 1 -- in_dir "${tmp}/globdir" kit arm64 install
     has "  ... unexpanded" "'lib*'"
     untouched "  ... before running or writing anything"
+    new_root reject-multiline
+    KIT_EXTRA=$'libfoo\nlib*' expect "i386-compat.sh install rejects invalid package on later line of I386_EXTRA_PACKAGES" 1 -- in_dir "${tmp}/globdir" kit arm64 install
+    has "  ... unexpanded on later line" "'lib*'"
+    untouched "  ... before running or writing anything"
+    new_root multiline
+    KIT_EXTRA=$'\n  libfoo\n  libbar\tlibbaz\n' expect "i386-compat.sh install parses multiline I386_EXTRA_PACKAGES" 0 -- kit amd64 install
+    logged "  ... installs every line's :i386 packages" \
+        "apt-get install -y --no-install-recommends ca-certificates libc6:i386 libgcc-s1:i386 libstdc++6:i386 zlib1g:i386 libfoo:i386 libbar:i386 libbaz:i386"
     new_root reject
     expect "i386-compat.sh install rejects a relative I386_KIT_ROOT" 1 -- \
         env PATH="${kitbin}:${PATH}" STUB_ARCH=arm64 STUB_LOG="${root}.log" I386_KIT_ROOT=rel \
