@@ -207,6 +207,24 @@ load_agent() {
     launchctl enable "${GUI}/${LABEL}"
 }
 
+# True if file descriptor $1 refers to the same file as $2. On macOS,
+# /dev/stdout and /dev/fd/N are devfs character devices so `-ef` against a
+# regular file is always false; fall back to BSD stat's fstat(0).
+fd_is_file() {
+    local fd="$1" file="$2" file_id fd_id
+    if [[ "/dev/fd/${fd}" -ef "${file}" ]]; then
+        return 0
+    fi
+    [[ "${OSTYPE:-}" == darwin* ]] || return 1
+    file_id=$(stat -L -f '%d:%i' -- "${file}" 2>/dev/null) || return 1
+    case "${fd}" in
+        1) { fd_id=$(stat -f '%d:%i' <&3 2>/dev/null); } 3>&1 || return 1 ;;
+        2) { fd_id=$(stat -f '%d:%i' <&3 2>/dev/null); } 3>&2 || return 1 ;;
+        *) return 1 ;;
+    esac
+    [[ -n "${file_id}" && "${fd_id}" == "${file_id}" ]]
+}
+
 # launchd appends everything `serve` and the container print to LOG and never
 # trims it. Each time serve starts, a log over LOG_MAX_MB is copied to LOG.1
 # (replacing the previous one) and emptied, so at most about twice that is
@@ -222,8 +240,8 @@ rotate_log() {
     : > "${LOG}"
     # Where our own output is that file, reopen it in append mode so writes
     # land at the new end whatever mode the descriptor was opened in.
-    if [[ /dev/stdout -ef "${LOG}" ]]; then exec >> "${LOG}"; fi
-    if [[ /dev/stderr -ef "${LOG}" ]]; then exec 2>> "${LOG}"; fi
+    if fd_is_file 1 "${LOG}"; then exec >> "${LOG}"; fi
+    if fd_is_file 2 "${LOG}"; then exec 2>> "${LOG}"; fi
     log "rotated ${LOG} (was ${size} bytes, limit ${LOG_MAX_MB} MiB); previous log: ${LOG}.1"
 }
 
