@@ -492,6 +492,42 @@ for mb in 08 010; do
     has "  ... runs the service" "stub: container run --name svc --rm --memory 1G --cpus 2 --volume vol:/data --volume ${home}/abs path:/x img"
 done
 
+# VOLUME_OWNER=uid:gid must chown when the group differs even if the user
+# already matches (e.g. VOLUME_OWNER=0:1000 on a fresh root-owned volume, or
+# after changing the configured group).
+vdir="${tmp}/volcheck"
+mkdir -p "${vdir}"
+my_uid=$(id -u)
+my_gid=$(id -g)
+other_gid=$((my_gid + 1))
+# Stub `container` that executes the chown_volumes `find` expression against
+# ${vdir} (replacing chown with echo) so we test the real find predicate.
+# shellcheck disable=SC2016 # variables expand inside the stub
+printf '%s\n' '#!/bin/sh' \
+    'if [ "$1" = run ] && [ "$2" = --rm ] && [ "$3" = -u ]; then' \
+    '    while [ "$#" -gt 0 ]; do' \
+    '        if [ "$1" = -c ]; then' \
+    '            echo "stub: find-cmd $2"' \
+    '            cmd=$(printf "%s" "$2" | sed "s|find /v |find '\''${VDIR}'\'' |; s|-exec chown .*|-print|")' \
+    '            sh -c "${cmd}"' \
+    '            exit 0' \
+    '        fi' \
+    '        shift' \
+    '    done' \
+    'fi' \
+    'echo "stub: container $*"' > "${stub}/container"
+chmod +x "${stub}/container"
+printf 'NAME=svc\nIMAGE=img\nMOUNTS=(vol:/data)\nVOLUME_OWNER=%s:%s\n' "${my_uid}" "${other_gid}" > "${conf}/svc.conf"
+expect "container-launchd serve chown_volumes checks group when VOLUME_OWNER has :gid" 0 -- \
+    env HOME="${home}" VDIR="${vdir}" "${BASH}" "${tmp}/container-launchd" svc serve
+has "  ... matches directory whose user matches but group differs" "${vdir}"
+printf 'NAME=svc\nIMAGE=img\nMOUNTS=(vol:/data)\nVOLUME_OWNER=%s\n' "${my_uid}" > "${conf}/svc.conf"
+expect "container-launchd serve chown_volumes with user-only VOLUME_OWNER" 0 -- \
+    env HOME="${home}" VDIR="${vdir}" "${BASH}" "${tmp}/container-launchd" svc serve
+has "  ... checks only ! -user when no :gid is given" "stub: find-cmd find /v -maxdepth 1 ! -user '${my_uid}' -exec chown '${my_uid}' {} +"
+printf '#!/bin/sh\necho "stub: container $*"\n' > "${stub}/container"
+chmod +x "${stub}/container"
+
 # A LABEL is a file name (LA_DIR/LABEL.plist, written by install, deleted
 # by uninstall): one with a / is refused before anything runs.
 printf '#!/bin/sh\necho "stub: launchctl $*"\n' > "${stub}/launchctl"
