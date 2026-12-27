@@ -135,18 +135,16 @@ for want in "$@"; do
         */*) ;;
         *)
             found=""
-            if [ -n "${path_var}" ]; then
-                rest="${path_var}:"
-                while [ -n "${rest}" ]; do
-                    d="${rest%%:*}"
-                    rest="${rest#*:}"
-                    cand="${d:-.}/${p}"
-                    if [ -f "${cand}" ] && [ -x "${cand}" ]; then
-                        found="${cand}"
-                        break
-                    fi
-                done
-            fi
+            rest="${path_var}:"
+            while [ -n "${rest}" ]; do
+                d="${rest%%:*}"
+                rest="${rest#*:}"
+                cand="${d:-.}/${p}"
+                if [ -f "${cand}" ] && [ -x "${cand}" ]; then
+                    found="${cand}"
+                    break
+                fi
+            done
             if [ -z "${found}" ]; then
                 echo "$want|$want|missing"
                 continue

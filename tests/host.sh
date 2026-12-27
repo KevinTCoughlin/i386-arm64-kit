@@ -732,6 +732,12 @@ if command -v plutil > /dev/null 2>&1 || command -v python3 > /dev/null 2>&1; th
         "${BASH}" "${tmp}/probe.sh" example:test localbin
     has "  ... finds localbin in WORKDIR ahead of later PATH entries" "localbin -> ${proot}/workdir/localbin"
 
+    sed 's/PATH=:[^"]*/PATH=/' "${proot}/inspect-empty-path.json" > "${proot}/inspect-blank-path.json"
+    expect "probe.sh searches WORKDIR when PATH is explicitly empty" 0 -- \
+        env XDG_CACHE_HOME="${pcache}" PROBE_INSPECT="${proot}/inspect-blank-path.json" PROBE_WORKDIR="${proot}/workdir" \
+        "${BASH}" "${tmp}/probe.sh" example:test wdonly
+    has "  ... resolves wdonly with PATH set to an empty string" "wdonly -> ${proot}/workdir/wdonly"
+
     expect "probe.sh skips architecture-less variants in inspect JSON" 0 -- \
         env XDG_CACHE_HOME="${pcache}" PROBE_INSPECT="${proot}/inspect-attestation.json" PROBE_WORKDIR="${proot}/workdir" \
         "${BASH}" "${tmp}/probe.sh" example:test srv
