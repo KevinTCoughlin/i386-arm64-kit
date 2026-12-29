@@ -528,6 +528,24 @@ printf 'NAME=svc\nIMAGE=img\nLOG_DIR="%s/log\ndir"\n' "${home}" > "${conf}/svc-n
 expect "container-launchd rejects LOG_DIR containing a newline" 1 -- cl svc-nl-log plist
 has "  ... and says why" "LOG_DIR must not contain a newline"
 
+# A SCRIPT_PATH containing a newline (in its parent directory or trailing in
+# its own filename) must be rejected instead of stripping the newline or
+# crashing sed in render_plist().
+printf 'NAME=svc\nIMAGE=img\n' > "${conf}/svc-nl-script.conf"
+mkdir -p "${tmp}/script-nl"$'\n' "${tmp}/script-nl-file"
+cp "${ROOT}/macos/container-launchd" "${tmp}/script-nl"$'\n'"/container-launchd"
+cp "${ROOT}/macos/container-launchd.plist.in" "${tmp}/script-nl"$'\n'"/container-launchd.plist.in"
+expect "container-launchd rejects SCRIPT_PATH in a newline directory" 1 -- \
+    env HOME="${home}" CONTAINER_LAUNCHD_AGENTS_DIR="${home}/la" \
+    "${BASH}" "${tmp}/script-nl"$'\n'"/container-launchd" svc-nl-script plist
+has "  ... and says why" "script path must not contain a newline"
+cp "${ROOT}/macos/container-launchd" "${tmp}/script-nl-file/container-launchd"$'\n'
+cp "${ROOT}/macos/container-launchd.plist.in" "${tmp}/script-nl-file/container-launchd.plist.in"
+expect "container-launchd rejects SCRIPT_PATH ending in a newline" 1 -- \
+    env HOME="${home}" CONTAINER_LAUNCHD_AGENTS_DIR="${home}/la" \
+    "${BASH}" "${tmp}/script-nl-file/container-launchd"$'\n' svc-nl-script plist
+has "  ... and says why" "script path must not contain a newline"
+
 # serve with a stub `container`: a 9 MiB log is rotated at LOG_MAX_MB=08
 # (an arithmetic error before, so never rotated) and kept at 010 (read as
 # octal 8 before), and the run command lines are built from the config.
