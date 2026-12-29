@@ -131,7 +131,11 @@ ensure_runtime() {
 }
 
 is_running() {
-    container list 2>/dev/null | awk -v n="${NAME}" '$1==n {for (i=2; i<=NF; i++) if ($i=="running") f=1} END {exit !f}'
+    container list 2>/dev/null | awk -v n="${NAME}" '
+        NR==1 {for (i=1; i<=NF; i++) if ($i=="STATE") col=i; if (col) next}
+        $1==n {if (col) {if ($col=="running") f=1} else {for (i=2; i<=NF; i++) if ($i=="running") f=1}}
+        END {exit !f}
+    '
 }
 
 image_exists() { container image inspect "${IMAGE}" >/dev/null 2>&1; }
