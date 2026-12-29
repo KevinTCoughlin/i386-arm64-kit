@@ -493,6 +493,19 @@ expect "container-launchd relative CONFIG with CDPATH set" 0 -- \
     in_dir "${tmp}" env CDPATH=.: HOME="${home}" "${BASH}" "${ROOT}/macos/container-launchd" "cfg dir/svc.conf" plist
 has "  ... CONFIG is one absolute path" "<string>${tmp}/cfg dir/svc.conf</string>"
 
+# A CONFIG path containing a newline, or a relative CONFIG in a cwd ending in
+# a newline, must be rejected instead of having $(... && pwd) strip the newline
+# and source the wrong config file.
+mkdir -p "${tmp}/cfg-nl" "${tmp}/cfg-nl"$'\n'
+printf 'NAME=wrong\nIMAGE=img\n' > "${tmp}/cfg-nl/svc.conf"
+printf 'NAME=right\nIMAGE=img\n' > "${tmp}/cfg-nl"$'\n'"/svc.conf"
+expect "container-launchd rejects CONFIG path ending in a newline directory" 1 -- \
+    env HOME="${home}" "${BASH}" "${ROOT}/macos/container-launchd" "${tmp}/cfg-nl"$'\n'"/svc.conf" plist
+has "  ... and says why" "config path must not contain a newline"
+expect "container-launchd rejects relative CONFIG when cwd ends in a newline" 1 -- \
+    in_dir "${tmp}/cfg-nl"$'\n' env HOME="${home}" "${BASH}" "${ROOT}/macos/container-launchd" svc.conf plist
+has "  ... and says why" "config path must not contain a newline"
+
 # serve with a stub `container`: a 9 MiB log is rotated at LOG_MAX_MB=08
 # (an arithmetic error before, so never rotated) and kept at 010 (read as
 # octal 8 before), and the run command lines are built from the config.

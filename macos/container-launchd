@@ -60,10 +60,16 @@ usage() {
 
 load_config() {
     local ref="$1"
+    [[ "${ref}" != *$'\n'* ]] || die "config path must not contain a newline"
     if [[ "${ref}" == */* || -f "${ref}" ]]; then
         local dir="."
         [[ "${ref}" == */* ]] && dir="${ref%/*}"
-        dir=$(CDPATH='' cd -- "${dir:-/}" && pwd)
+        # Append a sentinel so command substitution cannot strip a trailing
+        # newline from the resolved directory path.
+        dir=$(CDPATH='' cd -- "${dir:-/}" && pwd && printf x)
+        dir="${dir%x}"
+        dir="${dir%$'\n'}"
+        [[ "${dir}" != *$'\n'* ]] || die "config path must not contain a newline"
         CONFIG="${dir%/}/${ref##*/}"
     else
         CONFIG="${CONF_DIR}/${ref}.conf"
