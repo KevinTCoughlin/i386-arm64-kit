@@ -326,9 +326,10 @@ check_packages() { # check_packages KIND PKG...
 
 do_install() {
     local extra_i386=() launchers=() native=() keep_lists=0
-    # Split the space-separated list without expanding globs (lib* would
-    # otherwise match file names in the current directory).
-    read -r -a extra_i386 <<< "${I386_EXTRA_PACKAGES:-}"
+    # Split the whitespace-separated list across spaces, tabs, and newlines
+    # without expanding globs (lib* would otherwise match file names in the
+    # current directory). `read -d ''` returns 1 at EOF when no NUL is present.
+    IFS=$' \t\n' read -r -d '' -a extra_i386 <<< "${I386_EXTRA_PACKAGES:-}" || true
     while [[ "$#" -gt 0 ]]; do
         case "$1" in
             --i386-pkg)

@@ -181,6 +181,14 @@ if [[ "${BASH_VERSINFO[0]}" -gt 4 || ("${BASH_VERSINFO[0]}" -eq 4 && "${BASH_VER
         "${BASH}" "${ROOT}/image/i386-compat.sh" install
     untouched "  ... before running or writing anything"
 
+    new_root multiline
+    KIT_EXTRA=$'libfoo\n\tlibbar\nlibbaz' expect "i386-compat.sh install accepts multiline I386_EXTRA_PACKAGES" 0 -- kit amd64 install
+    logged "  ... installs every line of I386_EXTRA_PACKAGES" \
+        "apt-get install -y --no-install-recommends ca-certificates libc6:i386 libgcc-s1:i386 libstdc++6:i386 zlib1g:i386 libfoo:i386 libbar:i386 libbaz:i386"
+    new_root reject
+    KIT_EXTRA=$'libfoo\n-oAPT::Update::Pre-Invoke::=touch' expect "i386-compat.sh install rejects invalid package on later line of I386_EXTRA_PACKAGES" 1 -- kit amd64 install
+    untouched "  ... before running or writing anything"
+
     # amd64: multiarch libs, plain-exec run-i386 and launchers, no qemu.
     new_root amd64
     game="${tmp}/game dir"
