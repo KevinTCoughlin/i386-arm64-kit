@@ -306,6 +306,22 @@ if [[ "${BASH_VERSINFO[0]}" -gt 4 || ("${BASH_VERSINFO[0]}" -eq 4 && "${BASH_VER
     KIT_DYNAMIC=1 expect "i386-compat.sh install refuses a dynamic qemu-i386" 1 -- kit arm64 install
     has "  ... and says why" "is not statically linked"
     check "  ... before installing it" [ ! -e "${root}/usr/local/bin/qemu-i386" ]
+
+    # Keep a trailing newline in i386-compat.sh's own directory so SHIM_SRC
+    # points to the shim beside the script rather than a stripped sibling dir.
+    nlkit="${tmp}/kit-nl"$'\n'
+    mkdir -p "${nlkit}" "${tmp}/kit-nl"
+    cp "${ROOT}/image/i386-compat.sh" "${nlkit}/i386-compat.sh"
+    echo "/* right shim */" > "${nlkit}/i386-qemu-shim.c"
+    echo "/* wrong shim */" > "${tmp}/kit-nl/i386-qemu-shim.c"
+    new_root scriptdir-nl
+    expect "i386-compat.sh install preserves trailing newline in SCRIPT_DIR" 0 -- \
+        env PATH="${kitbin}:${PATH}" STUB_ARCH=arm64 STUB_LOG="${root}.log" I386_KIT_ROOT="${root}" \
+        "${BASH}" "${nlkit}/i386-compat.sh" install
+    kit_log=$(< "${root}.log")
+    nl_expect="i686-linux-gnu-gcc -O2 -shared -fPIC -Wall -Wextra -Werror -o ${root}/usr/local/lib/i386-qemu-shim.so ${nlkit}/i386-qemu-shim.c -ldl"
+    check "  ... compiles the shim beside the script" \
+        [ "${kit_log}" != "${kit_log#*"${nl_expect}"}" ]
 else
     echo "skip i386-compat.sh install tests (bash ${BASH_VERSION} < 4.4; the script runs in Debian images)"
 fi
