@@ -738,6 +738,17 @@ if command -v plutil > /dev/null 2>&1 || command -v python3 > /dev/null 2>&1; th
         "${BASH}" "${tmp}/probe.sh" example:test wdonly
     has "  ... resolves wdonly with PATH set to an empty string" "wdonly -> ${proot}/workdir/wdonly"
 
+    cat > "${proot}/inspect-amd64.json" <<EOF
+[{"variants": [
+  {"config": {"architecture": "amd64", "config": {"Env": ["PATH=${proot}/dir2"]}}},
+  {"config": {"architecture": "amd64", "config": {"Env": ["PATH=${proot}/dir1"]}}}
+]}]
+EOF
+    expect "probe.sh selects the first amd64 variant when arm64 is absent" 0 -- \
+        env XDG_CACHE_HOME="${pcache}" PROBE_INSPECT="${proot}/inspect-amd64.json" PROBE_WORKDIR="${proot}/workdir" \
+        "${BASH}" "${tmp}/probe.sh" example:test srv
+    has "  ... uses the first amd64 PATH" "srv -> ${proot}/dir2/srv"
+
     expect "probe.sh skips architecture-less variants in inspect JSON" 0 -- \
         env XDG_CACHE_HOME="${pcache}" PROBE_INSPECT="${proot}/inspect-attestation.json" PROBE_WORKDIR="${proot}/workdir" \
         "${BASH}" "${tmp}/probe.sh" example:test srv

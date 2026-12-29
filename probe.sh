@@ -67,7 +67,7 @@ get() { # get KEYPATH -> value on stdout, or non-zero if absent
 select_variant() {
     container image inspect "${image}" > "${tmp}/inspect.json"
     chosen=""
-    local fallback="" i=0 arch os
+    local amd64="" fallback="" i=0 arch os
     while get "0.variants.${i}" >/dev/null; do
         arch=$(get "0.variants.${i}.config.architecture" || true)
         os=$(get "0.variants.${i}.config.os" || echo linux)
@@ -76,14 +76,16 @@ select_variant() {
                 [[ "${arch}" == "${want_arch}" ]] && chosen="${i}"
             elif [[ "${arch}" == "arm64" ]]; then
                 chosen="${i}"
-            elif [[ "${arch}" == "amd64" || -z "${fallback}" ]]; then
+            elif [[ "${arch}" == "amd64" ]]; then
+                amd64="${amd64:-${i}}"
+            elif [[ -z "${fallback}" ]]; then
                 fallback="${i}"
             fi
         fi
         [[ -n "${chosen}" ]] && break
         i=$((i + 1))
     done
-    chosen="${chosen:-${fallback}}"
+    chosen="${chosen:-${amd64:-${fallback}}}"
 }
 
 # os/arch[/variant]: linux/arm64/v8 wants arm64, not v8.
