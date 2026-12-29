@@ -36,7 +36,10 @@ set -euo pipefail
 shopt -u patsub_replacement 2>/dev/null || true
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-SCRIPT_PATH=$(readlink -f "${BASH_SOURCE[0]}")
+# Use -n plus a sentinel so neither readlink nor command substitution drops a
+# trailing newline from SCRIPT_PATH before the newline check below.
+SCRIPT_PATH=$(readlink -n -f "${BASH_SOURCE[0]}" && printf x)
+SCRIPT_PATH="${SCRIPT_PATH%x}"
 TEMPLATE="${SCRIPT_PATH%/*}/container-launchd.plist.in"
 CONF_DIR="${HOME}/.config/container-launchd"
 LA_DIR="${CONTAINER_LAUNCHD_AGENTS_DIR:-${HOME}/Library/LaunchAgents}"
@@ -51,6 +54,7 @@ die() {
     echo "container-launchd: $*" >&2
     exit 1
 }
+[[ "${SCRIPT_PATH}" != *$'\n'* ]] || die "script path must not contain a newline"
 usage() {
     sed -n '5,29p' "${SCRIPT_PATH}" | sed 's/^# \{0,1\}//' >&2
     exit 2
