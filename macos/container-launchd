@@ -195,6 +195,7 @@ render_plist() {
     local exit_timeout=$((STOP_TIMEOUT + 15)) subst=() pair
     for pair in "LABEL=${LABEL}" "SCRIPT=${SCRIPT_PATH}" "CONFIG=${CONFIG}" \
         "LOG=${LOG}" "EXIT_TIMEOUT=${exit_timeout}" "PATH=${PATH}"; do
+        [[ "${pair#*=}" != *$'\n'* ]] || die "${pair%%=*} must not contain a newline"
         esc "${pair#*=}"
         # Each template line has one token at most. Skip later substitutions
         # after a match so values containing literal tokens stay intact.
