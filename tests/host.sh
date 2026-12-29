@@ -417,6 +417,27 @@ scr="${tmp}/sc-dash"
 expect "install-steamcmd.sh -- -dir" 0 -- in_dir "${tmp}/scwd" sc "${scr}" -- -dir
 check "  ... installs into ./-dir" [ -x "${tmp}/scwd/-dir/steamcmd.sh" ]
 
+# A DIR ending in a newline (or a relative DIR inside a cwd ending in a
+# newline) must be rejected instead of having $(... && pwd) strip the newline
+# and unpack into the stripped path.
+mkdir -p "${tmp}/sc-nl-existing"
+scr="${tmp}/sc-nl"
+rm -f "${scr}.log"
+expect "install-steamcmd.sh rejects DIR ending in a newline" 1 -- sc "${scr}" "${tmp}/sc-nl-existing"$'\n'
+has "  ... and says why" "DIR must not contain a newline"
+check "  ... without creating the newline directory" [ ! -e "${tmp}/sc-nl-existing"$'\n' ]
+check "  ... without unpacking into the stripped directory" [ ! -e "${tmp}/sc-nl-existing/steamcmd.sh" ]
+check "  ... without writing the wrapper" [ ! -e "${scr}/usr/local/bin/steamcmd" ]
+
+mkdir -p "${tmp}/sc-nl-cwd"$'\n' "${tmp}/sc-nl-cwd"
+scr="${tmp}/sc-nl-rel"
+rm -f "${scr}.log"
+expect "install-steamcmd.sh rejects a relative DIR when cwd ends in a newline" 1 -- \
+    in_dir "${tmp}/sc-nl-cwd"$'\n' sc "${scr}" .
+has "  ... and says why" "DIR must not contain a newline"
+check "  ... without unpacking into the stripped cwd" [ ! -e "${tmp}/sc-nl-cwd/steamcmd.sh" ]
+check "  ... without writing the wrapper" [ ! -e "${scr}/usr/local/bin/steamcmd" ]
+
 # --- macos/container-launchd ------------------------------------------------
 
 home="${tmp}/my home"

@@ -88,10 +88,14 @@ sha256() { # sha256 FILE -> hex digest
     echo "${out%% *}"
 }
 
+[[ "${DIR}" != *$'\n'* ]] || die "DIR must not contain a newline"
 mkdir -p -- "${DIR}"
 # The wrapper is run from any directory and by /bin/sh: make DIR absolute and
-# quote it as one shell word (single quotes).
-DIR=$(CDPATH='' cd -- "${DIR}" && pwd)
+# quote it as one shell word (single quotes). Append a sentinel so command
+# substitution cannot strip a trailing newline from the resolved path.
+DIR=$(CDPATH='' cd -- "${DIR}" && pwd && printf x)
+DIR="${DIR%x}"
+DIR="${DIR%$'\n'}"
 [[ "${DIR}" != *$'\n'* ]] || die "DIR must not contain a newline"
 q="'\\''"
 quoted="'${DIR//\'/${q}}/steamcmd.sh'"
