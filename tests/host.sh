@@ -506,6 +506,12 @@ expect "container-launchd rejects relative CONFIG when cwd ends in a newline" 1 
     in_dir "${tmp}/cfg-nl"$'\n' env HOME="${home}" "${BASH}" "${ROOT}/macos/container-launchd" svc.conf plist
 has "  ... and says why" "config path must not contain a newline"
 
+# A LOG_DIR containing a newline must be rejected instead of crashing sed in
+# render_plist() with an unescaped newline in the substitution replacement.
+printf 'NAME=svc\nIMAGE=img\nLOG_DIR="%s/log\ndir"\n' "${home}" > "${conf}/svc-nl-log.conf"
+expect "container-launchd rejects LOG_DIR containing a newline" 1 -- cl svc-nl-log plist
+has "  ... and says why" "LOG_DIR must not contain a newline"
+
 # serve with a stub `container`: a 9 MiB log is rotated at LOG_MAX_MB=08
 # (an arithmetic error before, so never rotated) and kept at 010 (read as
 # octal 8 before), and the run command lines are built from the config.

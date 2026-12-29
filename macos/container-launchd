@@ -116,6 +116,8 @@ load_config() {
     # (LA_DIR/LABEL.plist): a / would put that file outside LA_DIR.
     [[ -n "${LABEL}" && "${LABEL}" != */* && "${LABEL}" != *$'\n'* ]] ||
         die "${CONFIG}: LABEL must not contain / or a newline, got '${LABEL}'"
+    [[ "${LOG_DIR}" != *$'\n'* ]] ||
+        die "${CONFIG}: LOG_DIR must not contain a newline"
     LOG="${LOG_DIR}/${NAME}.log"
     PLIST="${LA_DIR}/${LABEL}.plist"
 }
