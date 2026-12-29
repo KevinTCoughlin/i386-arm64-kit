@@ -60,7 +60,11 @@ case "${BASH_SOURCE[0]}" in
     */*) SCRIPT_DIR="${BASH_SOURCE[0]%/*}" ;;
     *) SCRIPT_DIR=. ;;
 esac
-SCRIPT_DIR=$(CDPATH='' cd -- "${SCRIPT_DIR:-/}" && pwd)
+# Append a sentinel so command substitution cannot strip a trailing newline
+# from SCRIPT_DIR before locating i386-qemu-shim.c.
+SCRIPT_DIR=$(CDPATH='' cd -- "${SCRIPT_DIR:-/}" && pwd && printf x)
+SCRIPT_DIR="${SCRIPT_DIR%x}"
+SCRIPT_DIR="${SCRIPT_DIR%$'\n'}"
 SHIM_SRC="${I386_SHIM_SRC:-${SCRIPT_DIR}/i386-qemu-shim.c}"
 ARCH=$(dpkg --print-architecture)
 
